@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -161,6 +161,28 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
   const loading = campaignsQuery.loading;
   const displayError = error ?? campaignsQuery.error;
 
+  const runCampaignAction = useCallback(
+    async (campaign: FlashSaleCampaign, action: 'publish' | 'sync' | 'cancel') => {
+      setSyncingCampaignId(campaign.id);
+      setError(null);
+
+      try {
+        await apiRequest<FlashSaleCampaign>(`/api/flash-sales/${campaign.id}/${action}`, {
+          accessToken: accessToken!,
+          onAuthExpired,
+          method: 'POST',
+          fallbackError: 'Không cập nhật được chiến dịch Flash Sale',
+        });
+        setRefreshTick((tick) => tick + 1);
+      } catch (requestError) {
+        setError(readRequestError(requestError, 'Không cập nhật được chiến dịch Flash Sale'));
+      } finally {
+        setSyncingCampaignId(null);
+      }
+    },
+    [accessToken, onAuthExpired],
+  );
+
   const targetOptions = useMemo(() => buildTargetOptions(products), [products]);
   const visibleTargetOptions = useMemo(() => filterTargetOptions(targetOptions, productSearch), [targetOptions, productSearch]);
   const draftTableRows = useMemo(() => buildDraftTableRows(draftItems), [draftItems]);
@@ -220,7 +242,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
               <Button
                 icon={<CheckCircleOutlined />}
                 loading={syncingCampaignId === campaign.id}
-                onClick={() => publishCampaign(campaign)}
+                onClick={() => runCampaignAction(campaign, 'publish')}
                 size="small"
                 type="primary"
               >
@@ -231,14 +253,14 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
               <Button
                 icon={<ReloadOutlined spin={syncingCampaignId === campaign.id} />}
                 loading={syncingCampaignId === campaign.id}
-                onClick={() => syncCampaign(campaign)}
+                onClick={() => runCampaignAction(campaign, 'sync')}
                 size="small"
               >
                 Sync
               </Button>
             ) : null}
             {['draft', 'scheduled', 'active'].includes(campaign.status) ? (
-              <Button danger icon={<CloseCircleOutlined />} loading={syncingCampaignId === campaign.id} onClick={() => cancelCampaign(campaign)} size="small">
+              <Button danger icon={<CloseCircleOutlined />} loading={syncingCampaignId === campaign.id} onClick={() => runCampaignAction(campaign, 'cancel')} size="small">
                 Hủy
               </Button>
             ) : null}
@@ -246,7 +268,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
         ),
       },
     ],
-    [syncingCampaignId],
+    [runCampaignAction, syncingCampaignId],
   );
 
   const itemColumns = useMemo<TableColumnsType<FlashSaleItem>>(
@@ -553,37 +575,6 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
       setError(readRequestError(requestError, 'Không tạo được chiến dịch Flash Sale'));
     } finally {
       setSubmitting(false);
-    }
-  }
-
-  async function publishCampaign(campaign: FlashSaleCampaign) {
-    await runCampaignAction(campaign, 'publish');
-  }
-
-  async function syncCampaign(campaign: FlashSaleCampaign) {
-    await runCampaignAction(campaign, 'sync');
-  }
-
-  async function cancelCampaign(campaign: FlashSaleCampaign) {
-    await runCampaignAction(campaign, 'cancel');
-  }
-
-  async function runCampaignAction(campaign: FlashSaleCampaign, action: 'publish' | 'sync' | 'cancel') {
-    setSyncingCampaignId(campaign.id);
-    setError(null);
-
-    try {
-      await apiRequest<FlashSaleCampaign>(`/api/flash-sales/${campaign.id}/${action}`, {
-        accessToken: accessToken!,
-        onAuthExpired,
-        method: 'POST',
-        fallbackError: 'Không cập nhật được chiến dịch Flash Sale',
-      });
-      setRefreshTick((tick) => tick + 1);
-    } catch (requestError) {
-      setError(readRequestError(requestError, 'Không cập nhật được chiến dịch Flash Sale'));
-    } finally {
-      setSyncingCampaignId(null);
     }
   }
 

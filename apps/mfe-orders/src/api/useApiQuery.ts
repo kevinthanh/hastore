@@ -10,6 +10,11 @@ export type UseApiQueryOptions = {
   fallbackError: string;
   /** Tăng giá trị này để buộc query chạy lại (dùng chung giữa nhiều query). */
   refreshTick?: number;
+  /**
+   * Mặc định true: giữ data của lần tải trước trong lúc tải lại (bảng không bị trắng).
+   * Đặt false khi data cũ thuộc ngữ cảnh khác (ví dụ đổi shop) và không được hiển thị tạm.
+   */
+  keepPreviousData?: boolean;
 };
 
 export type UseApiQueryResult<T> = {
@@ -29,7 +34,7 @@ type QueryResult<T> = {
 };
 
 export function useApiQuery<T>(options: UseApiQueryOptions): UseApiQueryResult<T> {
-  const { path, accessToken, refreshTick = 0 } = options;
+  const { path, accessToken, refreshTick = 0, keepPreviousData = true } = options;
   const [internalTick, setInternalTick] = useState(0);
   const [result, setResult] = useState<QueryResult<T> | null>(null);
 
@@ -80,11 +85,12 @@ export function useApiQuery<T>(options: UseApiQueryOptions): UseApiQueryResult<T
   const unauthorized = path !== null && !accessToken;
   const loading = key !== null && result?.key !== key;
 
+  const isCurrentResult = result !== null && result.key === key;
+
   return {
-    // Giữ data của lần tải trước trong lúc reload để bảng không bị trắng.
-    data: key === null ? null : (result?.data ?? null),
+    data: key !== null && result !== null && (keepPreviousData || isCurrentResult) ? result.data : null,
     loading,
-    error: unauthorized ? SESSION_INVALID_MESSAGE : key !== null && result?.key === key ? result.error : null,
+    error: unauthorized ? SESSION_INVALID_MESSAGE : isCurrentResult ? result.error : null,
     reload,
     setData,
   };

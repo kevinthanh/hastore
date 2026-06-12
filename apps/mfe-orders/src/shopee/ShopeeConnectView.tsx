@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Alert,
   Button,
@@ -18,9 +18,9 @@ import DisconnectOutlined from '@ant-design/icons/es/icons/DisconnectOutlined';
 import PlusOutlined from '@ant-design/icons/es/icons/PlusOutlined';
 import ShopOutlined from '@ant-design/icons/es/icons/ShopOutlined';
 import ThunderboltOutlined from '@ant-design/icons/es/icons/ThunderboltOutlined';
-import { ApiError } from '../api/client';
+import { useApiQuery } from '../api/useApiQuery';
 import { buildShopeeFlashSalePath, navigateTo } from '../appRoutes';
-import { disconnectShop, fetchShopeeAuthUrl, fetchShopeeStatus, saveShopeePartnerConfig } from './shopee.api';
+import { disconnectShop, fetchShopeeAuthUrl, saveShopeePartnerConfig } from './shopee.api';
 import type { ShopeeConnectedShop, ShopeeStatus } from './shopee.types';
 
 const { Title, Text, Paragraph } = Typography;
@@ -30,44 +30,34 @@ type ConfigFormValues = { partnerId: string; partnerKey: string; isSandbox: bool
 type Props = { accessToken?: string; onAuthExpired?: () => void };
 
 export function ShopeeConnectView({ accessToken, onAuthExpired }: Props) {
-  const [status, setStatus] = useState<ShopeeStatus | null>(null);
-  const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState<number | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [form] = Form.useForm<ConfigFormValues>();
 
   const searchParams = new URLSearchParams(window.location.search);
   const justConnected = searchParams.get('connected') === 'true';
   const callbackError = searchParams.get('error');
 
-  useEffect(() => {
-    if (!accessToken) return;
-    void load();
-  }, [accessToken]);
-
-  async function load() {
-    setLoading(true);
-    setError(null);
-    try {
-      setStatus(await fetchShopeeStatus(accessToken!));
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) { onAuthExpired?.(); return; }
-      setError(err instanceof Error ? err.message : 'Không tải được trạng thái');
-    } finally {
-      setLoading(false);
-    }
-  }
+  const statusQuery = useApiQuery<ShopeeStatus>({
+    path: '/api/shopee/auth/status',
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không tải được trạng thái',
+  });
+  const status = statusQuery.data;
+  const loading = statusQuery.loading;
+  const error = actionError ?? statusQuery.error;
 
   async function handleSaveConfig(values: ConfigFormValues) {
     setSavingConfig(true);
-    setError(null);
+    setActionError(null);
     try {
       await saveShopeePartnerConfig(accessToken!, values.partnerId.trim(), values.partnerKey.trim(), values.isSandbox ?? false);
-      await load();
+      statusQuery.reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Lưu cấu hình thất bại');
+      setActionError(err instanceof Error ? err.message : 'Lưu cấu hình thất bại');
     } finally {
       setSavingConfig(false);
     }
@@ -75,11 +65,11 @@ export function ShopeeConnectView({ accessToken, onAuthExpired }: Props) {
 
   async function handleAddShop() {
     setConnecting(true);
-    setError(null);
+    setActionError(null);
     try {
       window.location.href = await fetchShopeeAuthUrl(accessToken!);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không lấy được URL đăng nhập Shopee');
+      setActionError(err instanceof Error ? err.message : 'Không lấy được URL đăng nhập Shopee');
       setConnecting(false);
     }
   }
@@ -88,9 +78,9 @@ export function ShopeeConnectView({ accessToken, onAuthExpired }: Props) {
     setDisconnectingId(shop.shopId);
     try {
       await disconnectShop(accessToken!, shop.shopId);
-      await load();
+      statusQuery.reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ngắt kết nối thất bại');
+      setActionError(err instanceof Error ? err.message : 'Ngắt kết nối thất bại');
     } finally {
       setDisconnectingId(null);
     }

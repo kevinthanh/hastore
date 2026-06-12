@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -305,10 +305,6 @@ export function ProductsView({
     detailQuery.setData((current) => (current?.wooProductId === product.wooProductId ? product : current));
   }
 
-  useEffect(() => {
-    setPage(1);
-  }, [search, status, stockStatus]);
-
   if (productId) {
     const detailProduct = detailQuery.data ?? products.find((item) => item.wooProductId === productId) ?? null;
 
@@ -362,13 +358,33 @@ export function ProductsView({
             <Input
               allowClear
               className="orders-search"
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
               placeholder="Tên sản phẩm, SKU..."
               prefix={<SearchOutlined />}
               value={search}
             />
-            <Select className="orders-status" onChange={setStatus} options={statusOptions} prefix={<FilterOutlined />} value={status} />
-            <Select className="orders-status" onChange={setStockStatus} options={stockStatusOptions} value={stockStatus} />
+            <Select
+              className="orders-status"
+              onChange={(value) => {
+                setStatus(value);
+                setPage(1);
+              }}
+              options={statusOptions}
+              prefix={<FilterOutlined />}
+              value={status}
+            />
+            <Select
+              className="orders-status"
+              onChange={(value) => {
+                setStockStatus(value);
+                setPage(1);
+              }}
+              options={stockStatusOptions}
+              value={stockStatus}
+            />
           </Space>
 
           <Space className="orders-actions" wrap>

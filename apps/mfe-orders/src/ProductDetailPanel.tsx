@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Button,
   Card,
@@ -93,6 +93,14 @@ export function ProductDetailPanel({
   const [editingProduct, setEditingProduct] = useState(false);
   const [editingVariation, setEditingVariation] = useState<ProductVariation | null>(null);
 
+  const openVariationEditor = useCallback(
+    (variation: ProductVariation) => {
+      variationForm.setFieldsValue(buildFormValues(variation));
+      setEditingVariation(variation);
+    },
+    [variationForm],
+  );
+
   const variationColumns = useMemo<TableColumnsType<ProductVariation>>(
     () => [
       {
@@ -157,7 +165,7 @@ export function ProductDetailPanel({
           ) : null,
       },
     ],
-    [onUpdateVariation, updatingVariationId],
+    [onUpdateVariation, openVariationEditor, updatingVariationId],
   );
 
   if (!product) {
@@ -178,11 +186,6 @@ export function ProductDetailPanel({
 
     productForm.setFieldsValue(buildFormValues(product));
     setEditingProduct(true);
-  }
-
-  function openVariationEditor(variation: ProductVariation) {
-    variationForm.setFieldsValue(buildFormValues(variation));
-    setEditingVariation(variation);
   }
 
   async function submitProduct(values: ProductEditValues) {

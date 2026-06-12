@@ -461,11 +461,8 @@ function MoneyField({ label, onChange, value }: NumberFieldProps) {
   const [draft, setDraft] = useState(() => formatMoneyDraft(value));
   const [focused, setFocused] = useState(false);
 
-  useEffect(() => {
-    if (!focused) {
-      setDraft(formatMoneyDraft(value));
-    }
-  }, [focused, value]);
+  // Khi không focus, hiển thị giá trị format từ props; draft chỉ dùng trong lúc gõ.
+  const displayValue = focused ? draft : formatMoneyDraft(value);
 
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const nextValue = parseMoneyInput(event.target.value);
@@ -474,13 +471,13 @@ function MoneyField({ label, onChange, value }: NumberFieldProps) {
   }
 
   function handleFocus(event: FocusEvent<HTMLInputElement>) {
+    setDraft(formatMoneyDraft(value));
     setFocused(true);
     selectInputText(event);
   }
 
   function handleBlur() {
     setFocused(false);
-    setDraft(formatMoneyDraft(value));
   }
 
   return (
@@ -494,7 +491,7 @@ function MoneyField({ label, onChange, value }: NumberFieldProps) {
         onChange={handleChange}
         onFocus={handleFocus}
         placeholder="0"
-        value={draft}
+        value={displayValue}
       />
     </label>
   );

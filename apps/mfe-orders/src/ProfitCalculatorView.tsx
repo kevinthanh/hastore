@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Tabs, Typography, type TabsProps } from 'antd';
 import CalculatorOutlined from '@ant-design/icons/es/icons/CalculatorOutlined';
 import { ShopeeProfitCalculatorView } from './shopee/ShopeeProfitCalculatorView';
@@ -12,12 +12,10 @@ type ProfitCalculatorViewProps = {
   initialTab?: ProfitCalculatorTab;
 };
 
+// Khi initialTab đổi (chuyển route /shopee/calculator <-> /tiktok/calculator),
+// OrdersApp truyền key={tab} để remount component, nên không cần effect sync state.
 export function ProfitCalculatorView({ initialTab = 'shopee' }: ProfitCalculatorViewProps) {
   const [activeTab, setActiveTab] = useState<ProfitCalculatorTab>(initialTab);
-
-  useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
 
   const tabItems: TabsProps['items'] = [
     {

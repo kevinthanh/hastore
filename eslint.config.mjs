@@ -32,11 +32,8 @@ export default tseslint.config(
       globals: globals.browser,
     },
     rules: {
-      // Hai rule này đang ở mức warn vì các vi phạm còn lại nằm trong pattern
-      // data-fetching thủ công (setLoading/fetch trong effect) — sẽ được thay thế
-      // khi tách API client + data hooks. Nâng lên 'error' sau khi refactor xong.
-      'react-hooks/exhaustive-deps': 'warn',
-      'react-hooks/set-state-in-effect': 'warn',
+      'react-hooks/exhaustive-deps': 'error',
+      'react-hooks/set-state-in-effect': 'error',
     },
   },
   {

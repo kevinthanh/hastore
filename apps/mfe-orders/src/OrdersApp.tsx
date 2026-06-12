@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import {
   Alert,
   Button,
@@ -28,7 +28,6 @@ import {
   buildProductDetailPath,
   buildProductListPath,
   navigateTo,
-  readAppRoute,
   readAppRouteFromShell,
   type AppRouteKey,
 } from './appRoutes';
@@ -77,8 +76,16 @@ const statusOptions = [
   { label: 'Đã hủy', value: 'cancelled' },
 ];
 
+function subscribeToPopstate(onChange: () => void) {
+  window.addEventListener('popstate', onChange);
+  return () => window.removeEventListener('popstate', onChange);
+}
+
+function readPathname() {
+  return window.location.pathname;
+}
+
 export default function OrdersApp({ accessToken, currentPath, onAuthExpired, routeKey }: OrdersAppProps = {}) {
-  const [appRoute, setAppRoute] = useState(() => readAppRouteFromShell(routeKey, currentPath));
   const [canceling, setCanceling] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const [statusUpdating, setStatusUpdating] = useState(false);
@@ -90,22 +97,13 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  useEffect(() => {
-    function handleRouteChange() {
-      setAppRoute(readAppRoute());
-    }
-
-    window.addEventListener('popstate', handleRouteChange);
-    return () => window.removeEventListener('popstate', handleRouteChange);
-  }, []);
-
-  useEffect(() => {
-    setAppRoute(readAppRouteFromShell(routeKey, currentPath));
-  }, [currentPath, routeKey]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [search, status]);
+  // Khi chạy trong shell, shell tự cập nhật routeKey/currentPath theo popstate;
+  // pathname trực tiếp từ URL chỉ cần cho chế độ standalone (không có props).
+  const livePathname = useSyncExternalStore(subscribeToPopstate, readPathname);
+  const appRoute = useMemo(
+    () => readAppRouteFromShell(routeKey, currentPath ?? livePathname),
+    [routeKey, currentPath, livePathname],
+  );
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
@@ -347,7 +345,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
   }
 
   if (appRoute.name === 'profit-calculator') {
-    return <ProfitCalculatorView initialTab={appRoute.tab} />;
+    return <ProfitCalculatorView initialTab={appRoute.tab} key={appRoute.tab ?? 'shopee'} />;
   }
 
   if (appRoute.name === 'products' || appRoute.name === 'product-detail') {
@@ -426,14 +424,20 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
             <Input
               allowClear
               className="orders-search"
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
               placeholder="Mã đơn, khách hàng, SĐT..."
               prefix={<SearchOutlined />}
               value={search}
             />
             <Select
               className="orders-status"
-              onChange={setStatus}
+              onChange={(value) => {
+                setStatus(value);
+                setPage(1);
+              }}
               options={statusOptions}
               prefix={<FilterOutlined />}
               value={status}

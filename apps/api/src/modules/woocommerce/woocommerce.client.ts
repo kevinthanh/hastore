@@ -18,6 +18,8 @@ export type ListWooOrdersParams = {
   status?: string;
   after?: string;
   before?: string;
+  /** ISO 8601 UTC. Chỉ lấy đơn có date_modified sau mốc này (WooCommerce >= 5.8). */
+  modifiedAfter?: string;
 };
 
 export type ListWooProductsParams = {
@@ -71,6 +73,12 @@ export class WooCommerceClient {
 
     if (params.before) {
       url.searchParams.set('before', params.before);
+    }
+
+    if (params.modifiedAfter) {
+      url.searchParams.set('modified_after', params.modifiedAfter);
+      // Mốc thời gian gửi đi là UTC nên yêu cầu WooCommerce so sánh theo GMT.
+      url.searchParams.set('dates_are_gmt', 'true');
     }
 
     const response = await fetch(url, {

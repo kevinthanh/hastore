@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -25,17 +25,10 @@ import ReloadOutlined from '@ant-design/icons/es/icons/ReloadOutlined';
 import ShopOutlined from '@ant-design/icons/es/icons/ShopOutlined';
 import ThunderboltOutlined from '@ant-design/icons/es/icons/ThunderboltOutlined';
 import WarningOutlined from '@ant-design/icons/es/icons/WarningOutlined';
-import { ApiError } from '../api/client';
+import { useApiQuery } from '../api/useApiQuery';
 import { buildShopeeConnectPath, navigateTo } from '../appRoutes';
-import {
-  addFlashSaleItems,
-  deleteFlashSaleItems,
-  fetchFlashSaleSlots,
-  fetchShopeeStatus,
-  fetchShopItems,
-  fetchSlotItems,
-} from './shopee.api';
-import type { AddFlashSalePayload, ShopeeConnectedShop, ShopeeFlashSaleItem, ShopeeShopItem, ShopeeTimeSlot } from './shopee.types';
+import { addFlashSaleItems, deleteFlashSaleItems, fetchShopItems } from './shopee.api';
+import type { AddFlashSalePayload, ShopeeFlashSaleItem, ShopeeShopItem, ShopeeStatus, ShopeeTimeSlot } from './shopee.types';
 
 const { Text, Title } = Typography;
 
@@ -66,18 +59,10 @@ export function ShopeeFlashSaleView({ accessToken, onAuthExpired }: FlashSaleVie
   const searchParams = new URLSearchParams(window.location.search);
   const preselectedShopId = Number(searchParams.get('shopId')) || undefined;
 
-  const [shops, setShops] = useState<ShopeeConnectedShop[]>([]);
   const [selectedShopId, setSelectedShopId] = useState<number | undefined>(preselectedShopId);
-  const [configured, setConfigured] = useState<boolean | null>(null);
-  const [slots, setSlots] = useState<ShopeeTimeSlot[]>([]);
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
-  const [enrolledItems, setEnrolledItems] = useState<ShopeeFlashSaleItem[]>([]);
-  const [enrolledTotal, setEnrolledTotal] = useState(0);
-  const [loadingStatus, setLoadingStatus] = useState(true);
-  const [loadingSlots, setLoadingSlots] = useState(false);
-  const [loadingItems, setLoadingItems] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [shopItems, setShopItems] = useState<ShopeeShopItem[]>([]);
@@ -86,112 +71,101 @@ export function ShopeeFlashSaleView({ accessToken, onAuthExpired }: FlashSaleVie
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm<EnrollFormValues>();
 
-  useEffect(() => {
-    if (!accessToken) return;
-    void loadStatus();
-  }, [accessToken]);
+  const statusQuery = useApiQuery<ShopeeStatus>({
+    path: '/api/shopee/auth/status',
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không kiểm tra được trạng thái kết nối Shopee',
+  });
+  const shops = statusQuery.data?.shops ?? [];
+  const configured = statusQuery.error ? false : (statusQuery.data?.configured ?? null);
+  const loadingStatus = statusQuery.loading;
+  // Shop/slot đang chọn được suy ra: ưu tiên lựa chọn của người dùng, fallback phần tử đầu.
+  const effectiveShopId = selectedShopId ?? shops[0]?.shopId;
 
-  async function loadStatus() {
-    setLoadingStatus(true);
-    try {
-      const data = await fetchShopeeStatus(accessToken!);
-      setConfigured(data.configured);
-      setShops(data.shops);
-      if (!selectedShopId && data.shops.length > 0) {
-        setSelectedShopId(data.shops[0].shopId);
-      }
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) { onAuthExpired?.(); return; }
-      setConfigured(false);
-    } finally {
-      setLoadingStatus(false);
-    }
-  }
+  const slotsQuery = useApiQuery<{ slots: ShopeeTimeSlot[] }>({
+    path: effectiveShopId ? `/api/shopee/flash-sale/slots?shopId=${effectiveShopId}` : null,
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không tải được danh sách slot Flash Sale',
+    keepPreviousData: false,
+  });
+  const slots = slotsQuery.data?.slots ?? [];
+  const loadingSlots = slotsQuery.loading;
+  const effectiveSlotId = selectedSlotId ?? slots[0]?.timeslot_id ?? null;
 
-  useEffect(() => {
-    if (!selectedShopId || !accessToken) return;
-    setSlots([]);
+  const itemsQuery = useApiQuery<{ items: ShopeeFlashSaleItem[]; total: number }>({
+    path:
+      effectiveShopId && effectiveSlotId
+        ? `/api/shopee/flash-sale/slots/${effectiveSlotId}/items?${new URLSearchParams({
+            shopId: String(effectiveShopId),
+            pageNo: '0',
+            pageSize: '20',
+          })}`
+        : null,
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không tải được sản phẩm trong slot',
+    keepPreviousData: false,
+  });
+  const enrolledItems = itemsQuery.data?.items ?? [];
+  const enrolledTotal = itemsQuery.data?.total ?? 0;
+  const loadingItems = itemsQuery.loading;
+  const error = actionError ?? slotsQuery.error ?? itemsQuery.error;
+
+  function handleShopChange(shopId: number) {
+    setSelectedShopId(shopId);
     setSelectedSlotId(null);
-    setEnrolledItems([]);
-    void loadSlots();
-  }, [selectedShopId, accessToken]);
-
-  async function loadSlots() {
-    if (!selectedShopId) return;
-    setLoadingSlots(true);
-    setError(null);
-    try {
-      const data = await fetchFlashSaleSlots(accessToken!, selectedShopId);
-      setSlots(data);
-      if (data.length > 0) setSelectedSlotId(data[0].timeslot_id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không tải được danh sách slot');
-    } finally {
-      setLoadingSlots(false);
-    }
   }
 
-  useEffect(() => {
-    if (!selectedSlotId || !selectedShopId || !accessToken) return;
-    void loadEnrolledItems();
-  }, [selectedSlotId, selectedShopId, accessToken]);
-
-  async function loadEnrolledItems() {
-    if (!selectedSlotId || !selectedShopId) return;
-    setLoadingItems(true);
-    setError(null);
-    try {
-      const data = await fetchSlotItems(accessToken!, selectedShopId, selectedSlotId);
-      setEnrolledItems(data.items);
-      setEnrolledTotal(data.total);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không tải được sản phẩm trong slot');
-    } finally {
-      setLoadingItems(false);
-    }
-  }
-
-  async function handleDelete(itemId: number) {
-    if (!selectedSlotId || !selectedShopId) return;
-    setDeletingId(itemId);
-    try {
-      await deleteFlashSaleItems(accessToken!, selectedShopId, selectedSlotId, [itemId]);
-      setEnrolledItems((items) => items.filter((i) => i.item_id !== itemId));
-      setEnrolledTotal((t) => Math.max(0, t - 1));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Xóa sản phẩm thất bại');
-    } finally {
-      setDeletingId(null);
-    }
-  }
+  const setItemsData = itemsQuery.setData;
+  const handleDelete = useCallback(
+    async (itemId: number) => {
+      if (!effectiveSlotId || !effectiveShopId) return;
+      setDeletingId(itemId);
+      try {
+        await deleteFlashSaleItems(accessToken!, effectiveShopId, effectiveSlotId, [itemId]);
+        setItemsData((current) =>
+          current
+            ? { items: current.items.filter((i) => i.item_id !== itemId), total: Math.max(0, current.total - 1) }
+            : current,
+        );
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Xóa sản phẩm thất bại');
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [accessToken, effectiveShopId, effectiveSlotId, setItemsData],
+  );
 
   async function openAddModal() {
     setAddModalOpen(true);
     setSelectedItemId(null);
     form.resetFields();
-    if (shopItems.length > 0 || !selectedShopId) return;
+    if (shopItems.length > 0 || !effectiveShopId) return;
     setLoadingShopItems(true);
     try {
-      const data = await fetchShopItems(accessToken!, selectedShopId);
+      const data = await fetchShopItems(accessToken!, effectiveShopId);
       setShopItems(data.items);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không tải được sản phẩm shop');
+      setActionError(err instanceof Error ? err.message : 'Không tải được sản phẩm shop');
     } finally {
       setLoadingShopItems(false);
     }
   }
 
   async function handleAddSubmit(values: EnrollFormValues) {
-    if (!selectedSlotId || !selectedItemId || !selectedShopId) return;
+    if (!effectiveSlotId || !selectedItemId || !effectiveShopId) return;
     setSubmitting(true);
-    setError(null);
+    setActionError(null);
     try {
       const payload: AddFlashSalePayload = { item_id: selectedItemId, price: values.price, stock: values.stock, purchase_limit: values.purchase_limit };
-      await addFlashSaleItems(accessToken!, selectedShopId, selectedSlotId, [payload]);
+      await addFlashSaleItems(accessToken!, effectiveShopId, effectiveSlotId, [payload]);
       setAddModalOpen(false);
-      void loadEnrolledItems();
+      itemsQuery.reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Đăng ký Flash Sale thất bại');
+      setActionError(err instanceof Error ? err.message : 'Đăng ký Flash Sale thất bại');
     } finally {
       setSubmitting(false);
     }
@@ -259,7 +233,7 @@ export function ShopeeFlashSaleView({ accessToken, onAuthExpired }: FlashSaleVie
         ),
       },
     ],
-    [deletingId],
+    [deletingId, handleDelete],
   );
 
   if (loadingStatus) {
@@ -312,7 +286,7 @@ export function ShopeeFlashSaleView({ accessToken, onAuthExpired }: FlashSaleVie
             {shops.length > 1 ? (
               <>
                 <ShopOutlined />
-                <Select onChange={(v) => setSelectedShopId(v)} options={shopOptions} style={{ minWidth: 180 }} value={selectedShopId} />
+                <Select onChange={handleShopChange} options={shopOptions} style={{ minWidth: 180 }} value={effectiveShopId} />
               </>
             ) : null}
             <Text strong>Slot:</Text>
@@ -322,15 +296,15 @@ export function ShopeeFlashSaleView({ accessToken, onAuthExpired }: FlashSaleVie
               options={slotOptions}
               placeholder="Chọn slot Flash Sale"
               style={{ minWidth: 300 }}
-              value={selectedSlotId}
+              value={effectiveSlotId}
             />
           </Space>
 
           <Space className="orders-actions" wrap>
-            <Button icon={<ReloadOutlined spin={loadingItems} />} loading={loadingItems} onClick={loadEnrolledItems}>
+            <Button icon={<ReloadOutlined spin={loadingItems} />} loading={loadingItems} onClick={itemsQuery.reload}>
               Làm mới
             </Button>
-            <Button disabled={!selectedSlotId} icon={<PlusOutlined />} onClick={openAddModal} type="primary">
+            <Button disabled={!effectiveSlotId} icon={<PlusOutlined />} onClick={openAddModal} type="primary">
               Thêm sản phẩm
             </Button>
           </Space>
@@ -338,7 +312,7 @@ export function ShopeeFlashSaleView({ accessToken, onAuthExpired }: FlashSaleVie
 
         {error ? <Alert className="orders-alert" description={error} showIcon type="error" /> : null}
 
-        {!selectedSlotId && !loadingSlots ? (
+        {!effectiveSlotId && !loadingSlots ? (
           <Empty description="Shopee chưa mở slot Flash Sale nào cho shop này." />
         ) : (
           <div className="orders-list">

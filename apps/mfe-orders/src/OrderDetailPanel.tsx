@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Button,
   Card,
@@ -144,7 +144,7 @@ export function OrderDetailPanel({
           <Descriptions column={1} size="small">
             <Descriptions.Item label="Ghi chú khách hàng">{order.raw?.customer_note || 'Không có'}</Descriptions.Item>
           </Descriptions>
-          <OrderNotes notes={order.notes ?? []} onAddNote={onAddNote ? (content) => onAddNote(order, content) : undefined} orderId={order.id} saving={noteSaving} />
+          <OrderNotes key={order.id} notes={order.notes ?? []} onAddNote={onAddNote ? (content) => onAddNote(order, content) : undefined} saving={noteSaving} />
         </DetailSection>
 
         <DetailSection title="Lịch sử thao tác">
@@ -251,22 +251,17 @@ function DetailSection({ children, title }: { children: ReactNode; title: string
   );
 }
 
+// Component được render với key={order.id} nên tự remount (reset draft) khi đổi đơn.
 function OrderNotes({
   notes,
   onAddNote,
-  orderId,
   saving,
 }: {
   notes: OrderNote[];
   onAddNote?: (content: string) => Promise<void> | void;
-  orderId: string;
   saving: boolean;
 }) {
   const [draft, setDraft] = useState('');
-
-  useEffect(() => {
-    setDraft('');
-  }, [orderId]);
 
   async function submitNote() {
     const content = draft.trim();

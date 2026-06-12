@@ -1,11 +1,18 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaDb } from '../../database/prisma.js';
 import { WooCommerceClient } from '../woocommerce/woocommerce.client.js';
+import type { WooOrder } from '../woocommerce/woocommerce.types.js';
 import { upsertWooOrder } from './orders.repository.js';
 
 const MANAGED_ORDER_STATUSES = new Set(['pending', 'on-hold', 'processing', 'completed', 'cancelled', 'failed']);
 const LOCKED_ORDER_STATUSES = new Set(['cancelled', 'completed', 'refunded']);
 const REVENUE_STATUSES = new Set(['pending', 'on-hold', 'processing', 'completed']);
+
+// Lùi mốc modified_after để bù lệch đồng hồ giữa API server và WooCommerce.
+const SYNC_WATERMARK_OVERLAP_MS = 10 * 60 * 1000;
+// Chặn trên số trang khi sync tăng dần để không kéo vô hạn nếu mốc thời gian sai.
+const MAX_INCREMENTAL_SYNC_PAGES = 10;
+const UPSERT_CONCURRENCY = 5;
 
 export type SyncOrdersInput = {
   page?: number;
@@ -48,6 +55,11 @@ export class OrdersService {
   ) {}
 
   async syncOrders(input: SyncOrdersInput = {}) {
+    // Chỉ sync tăng dần khi caller không chỉ định phạm vi cụ thể (page/status/after/before).
+    const useIncremental =
+      input.page === undefined && input.status === undefined && input.after === undefined && input.before === undefined;
+    const modifiedAfter = useIncremental ? await this.getIncrementalWatermark() : undefined;
+
     const syncLog = await this.prisma.syncLog.create({
       data: {
         source: 'woocommerce',
@@ -56,29 +68,30 @@ export class OrdersService {
     });
 
     try {
-      const orders = await this.wooCommerce.listOrders({
-        page: input.page,
-        perPage: input.perPage,
-        status: input.status,
-        after: input.after,
-        before: input.before,
-      });
+      const orders = modifiedAfter
+        ? await this.fetchModifiedOrders(modifiedAfter, input.perPage ?? 50)
+        : await this.wooCommerce.listOrders({
+            page: input.page,
+            perPage: input.perPage,
+            status: input.status,
+            after: input.after,
+            before: input.before,
+          });
 
-      for (const order of orders) {
-        await upsertWooOrder(this.prisma, order);
-      }
+      const changedOrders = await this.filterChangedOrders(orders);
+      await runWithConcurrency(changedOrders, UPSERT_CONCURRENCY, (order) => upsertWooOrder(this.prisma, order));
 
       await this.prisma.syncLog.update({
         where: { id: syncLog.id },
         data: {
           status: 'success',
           fetchedCount: orders.length,
-          savedCount: orders.length,
+          savedCount: changedOrders.length,
           finishedAt: new Date(),
         },
       });
 
-      return { fetchedCount: orders.length, savedCount: orders.length };
+      return { fetchedCount: orders.length, savedCount: changedOrders.length };
     } catch (error) {
       await this.prisma.syncLog.update({
         where: { id: syncLog.id },
@@ -91,6 +104,61 @@ export class OrdersService {
 
       throw error;
     }
+  }
+
+  /** Mốc modified_after lấy theo startedAt của lần sync thành công gần nhất, lùi thêm khoảng bù. */
+  private async getIncrementalWatermark(): Promise<string | undefined> {
+    const lastSuccess = await this.prisma.syncLog.findFirst({
+      where: { source: 'woocommerce', status: 'success' },
+      orderBy: { startedAt: 'desc' },
+      select: { startedAt: true },
+    });
+
+    if (!lastSuccess) {
+      return undefined;
+    }
+
+    return toUtcIsoSeconds(new Date(lastSuccess.startedAt.getTime() - SYNC_WATERMARK_OVERLAP_MS));
+  }
+
+  private async fetchModifiedOrders(modifiedAfter: string, perPage: number): Promise<WooOrder[]> {
+    const collected = new Map<number, WooOrder>();
+
+    for (let page = 1; page <= MAX_INCREMENTAL_SYNC_PAGES; page += 1) {
+      const batch = await this.wooCommerce.listOrders({ page, perPage, modifiedAfter });
+
+      for (const order of batch) {
+        collected.set(order.id, order);
+      }
+
+      if (batch.length < perPage) {
+        break;
+      }
+    }
+
+    return [...collected.values()];
+  }
+
+  /** Bỏ qua các đơn đã có trong DB với dateModified không đổi để không ghi lại vô ích. */
+  private async filterChangedOrders(orders: WooOrder[]): Promise<WooOrder[]> {
+    if (orders.length === 0) {
+      return [];
+    }
+
+    const existingOrders = await this.prisma.order.findMany({
+      where: { wooOrderId: { in: orders.map((order) => order.id) } },
+      select: { wooOrderId: true, dateModified: true },
+    });
+    const existingModifiedAt = new Map(existingOrders.map((row) => [row.wooOrderId, row.dateModified?.getTime() ?? null]));
+
+    return orders.filter((order) => {
+      if (!existingModifiedAt.has(order.id)) {
+        return true;
+      }
+
+      const incomingModifiedAt = order.date_modified ? new Date(order.date_modified).getTime() : null;
+      return incomingModifiedAt === null || incomingModifiedAt !== existingModifiedAt.get(order.id);
+    });
   }
 
   async listOrders(input: ListOrdersInput) {
@@ -388,4 +456,22 @@ function roundRate(value: number) {
 
 function toDateKey(value: Date | null) {
   return (value ?? new Date()).toISOString().slice(0, 10);
+}
+
+function toUtcIsoSeconds(date: Date) {
+  return `${date.toISOString().slice(0, 19)}Z`;
+}
+
+async function runWithConcurrency<T>(items: T[], limit: number, task: (item: T) => Promise<unknown>): Promise<void> {
+  let nextIndex = 0;
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      await task(items[currentIndex]);
+    }
+  });
+
+  await Promise.all(workers);
 }
