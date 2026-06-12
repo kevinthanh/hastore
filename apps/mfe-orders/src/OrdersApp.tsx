@@ -32,6 +32,8 @@ import {
   readAppRouteFromShell,
   type AppRouteKey,
 } from './appRoutes';
+import { apiRequest, readRequestError, SESSION_INVALID_MESSAGE } from './api/client';
+import { useApiQuery } from './api/useApiQuery';
 import { OrderDetailPanel } from './OrderDetailPanel';
 import { OverviewView } from './OverviewView';
 import { ProfitCalculatorView } from './ProfitCalculatorView';
@@ -47,7 +49,6 @@ import { statusColors, statusLabels } from './orderMeta';
 import type { Order, OrderRealtimeNotification } from './orderTypes';
 import './orders.css';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
 const { Text } = Typography;
 
 type OrdersAppProps = {
@@ -77,19 +78,14 @@ const statusOptions = [
 ];
 
 export default function OrdersApp({ accessToken, currentPath, onAuthExpired, routeKey }: OrdersAppProps = {}) {
-  const [orders, setOrders] = useState<Order[]>([]);
   const [appRoute, setAppRoute] = useState(() => readAppRouteFromShell(routeKey, currentPath));
-  const [selectedOrderDetail, setSelectedOrderDetail] = useState<Order | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const [statusUpdating, setStatusUpdating] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -117,6 +113,30 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     if (status) params.set('status', status);
     return params.toString();
   }, [search, status, page, pageSize]);
+
+  const isOrdersRoute = appRoute.name === 'orders' || appRoute.name === 'order-detail';
+  const activeOrderId = appRoute.name === 'order-detail' ? appRoute.id : null;
+
+  const ordersQuery = useApiQuery<OrdersResponse>({
+    path: isOrdersRoute ? `/api/orders?${queryString}` : null,
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không đọc được danh sách đơn hàng',
+    refreshTick,
+  });
+
+  const detailQuery = useApiQuery<Order>({
+    path: activeOrderId ? `/api/orders/${activeOrderId}` : null,
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không đọc được chi tiết đơn hàng',
+    refreshTick,
+  });
+
+  const orders = ordersQuery.data?.items ?? [];
+  const total = ordersQuery.data?.pagination.total ?? 0;
+  const loading = ordersQuery.loading;
+  const error = actionError ?? ordersQuery.error;
 
   const columns = useMemo<TableColumnsType<Order>>(
     () => [
@@ -179,75 +199,27 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     [],
   );
 
-  async function loadOrders() {
-    setLoading(true);
-    setError(null);
-
-    if (!accessToken) {
-      setOrders([]);
-      setTotal(0);
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/orders?${queryString}`, {
-        headers: getAuthHeaders(accessToken),
-      });
-
-      if (response.status === 401) {
-        onAuthExpired?.();
-        throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-      }
-
-      if (!response.ok) {
-        throw new Error(`Không đọc được danh sách đơn hàng (${response.status})`);
-      }
-
-      const data = (await response.json()) as OrdersResponse;
-      setOrders(data.items);
-      setTotal(data.pagination.total);
-
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Không đọc được dữ liệu đơn hàng');
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function syncOrders() {
     setSyncing(true);
-    setError(null);
+    setActionError(null);
 
     if (!accessToken) {
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
+      setActionError(SESSION_INVALID_MESSAGE);
       setSyncing(false);
       return;
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/orders/sync`, {
+      await apiRequest('/api/orders/sync', {
+        accessToken,
+        onAuthExpired,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(accessToken),
-        },
-        body: JSON.stringify({ perPage: 50 }),
+        body: { perPage: 50 },
+        fallbackError: 'Đồng bộ thất bại',
       });
-
-      if (response.status === 401) {
-        onAuthExpired?.();
-        throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-      }
-
-      if (!response.ok) {
-        throw new Error(`Đồng bộ thất bại (${response.status})`);
-      }
-
       setRefreshTick((tick) => tick + 1);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Không đồng bộ được WooCommerce');
+      setActionError(readRequestError(requestError, 'Không đồng bộ được WooCommerce'));
     } finally {
       setSyncing(false);
     }
@@ -255,33 +227,24 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
 
   async function cancelOrder(order: Order) {
     setCanceling(true);
-    setError(null);
+    setActionError(null);
 
     if (!accessToken) {
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
+      setActionError(SESSION_INVALID_MESSAGE);
       setCanceling(false);
       return;
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/orders/${order.wooOrderId}/cancel`, {
+      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.wooOrderId}/cancel`, {
+        accessToken,
+        onAuthExpired,
         method: 'POST',
-        headers: getAuthHeaders(accessToken),
+        fallbackError: 'Không hủy được đơn hàng',
       });
-
-      if (response.status === 401) {
-        onAuthExpired?.();
-        throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-      }
-
-      if (!response.ok) {
-        throw new Error(await readResponseError(response, `Không hủy được đơn hàng (${response.status})`));
-      }
-
-      const updatedOrder = (await response.json()) as Order;
       applyUpdatedOrder(updatedOrder, true);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Không hủy được đơn hàng');
+      setActionError(readRequestError(requestError, 'Không hủy được đơn hàng'));
     } finally {
       setCanceling(false);
     }
@@ -289,37 +252,25 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
 
   async function updateOrderStatus(order: Order, nextStatus: string) {
     setStatusUpdating(true);
-    setError(null);
+    setActionError(null);
 
     if (!accessToken) {
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
+      setActionError(SESSION_INVALID_MESSAGE);
       setStatusUpdating(false);
       return;
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/orders/${order.wooOrderId}/status`, {
+      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.wooOrderId}/status`, {
+        accessToken,
+        onAuthExpired,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(accessToken),
-        },
-        body: JSON.stringify({ status: nextStatus }),
+        body: { status: nextStatus },
+        fallbackError: 'Không cập nhật được trạng thái đơn hàng',
       });
-
-      if (response.status === 401) {
-        onAuthExpired?.();
-        throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-      }
-
-      if (!response.ok) {
-        throw new Error(await readResponseError(response, `Không cập nhật được trạng thái đơn hàng (${response.status})`));
-      }
-
-      const updatedOrder = (await response.json()) as Order;
       applyUpdatedOrder(updatedOrder, true);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Không cập nhật được trạng thái đơn hàng');
+      setActionError(readRequestError(requestError, 'Không cập nhật được trạng thái đơn hàng'));
     } finally {
       setStatusUpdating(false);
     }
@@ -327,48 +278,41 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
 
   async function addInternalNote(order: Order, content: string) {
     setNoteSaving(true);
-    setError(null);
+    setActionError(null);
 
     if (!accessToken) {
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
+      setActionError(SESSION_INVALID_MESSAGE);
       setNoteSaving(false);
       return;
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/orders/${order.wooOrderId}/notes`, {
+      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.wooOrderId}/notes`, {
+        accessToken,
+        onAuthExpired,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(accessToken),
-        },
-        body: JSON.stringify({ content }),
+        body: { content },
+        fallbackError: 'Không lưu được ghi chú',
       });
-
-      if (response.status === 401) {
-        onAuthExpired?.();
-        throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-      }
-
-      if (!response.ok) {
-        throw new Error(await readResponseError(response, `Không lưu được ghi chú (${response.status})`));
-      }
-
-      const updatedOrder = (await response.json()) as Order;
       applyUpdatedOrder(updatedOrder);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Không lưu được ghi chú');
+      setActionError(readRequestError(requestError, 'Không lưu được ghi chú'));
     } finally {
       setNoteSaving(false);
     }
   }
 
   function applyUpdatedOrder(updatedOrder: Order, refreshList = false) {
-    setSelectedOrderDetail(updatedOrder);
-    setOrders((currentOrders) =>
-      currentOrders.map((currentOrder) =>
-        currentOrder.wooOrderId === updatedOrder.wooOrderId ? { ...currentOrder, ...updatedOrder } : currentOrder,
-      ),
+    detailQuery.setData(() => updatedOrder);
+    ordersQuery.setData((current) =>
+      current
+        ? {
+            ...current,
+            items: current.items.map((currentOrder) =>
+              currentOrder.wooOrderId === updatedOrder.wooOrderId ? { ...currentOrder, ...updatedOrder } : currentOrder,
+            ),
+          }
+        : current,
     );
 
     if (refreshList) {
@@ -376,53 +320,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     }
   }
 
-  useEffect(() => {
-    if (appRoute.name === 'orders' || appRoute.name === 'order-detail') {
-      void loadOrders();
-    }
-  }, [queryString, accessToken, refreshTick, appRoute.name]);
-
-  const activeOrderId = appRoute.name === 'order-detail' ? appRoute.id : null;
-
-  useEffect(() => {
-    if (!activeOrderId || !accessToken) {
-      setSelectedOrderDetail(null);
-      return;
-    }
-
-    let cancelled = false;
-    setLoadingDetail(true);
-
-    fetch(`${API_BASE_URL}/api/orders/${activeOrderId}`, {
-      headers: getAuthHeaders(accessToken),
-    })
-      .then((res) => {
-        if (res.status === 401) {
-          onAuthExpired?.();
-          return null;
-        }
-        return res.ok ? (res.json() as Promise<Order>) : null;
-      })
-      .then((detail) => {
-        if (!cancelled) {
-          setSelectedOrderDetail(detail);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSelectedOrderDetail(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDetail(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeOrderId, accessToken, refreshTick]);
-
-  const displayOrder = selectedOrderDetail ?? orders.find((o) => o.wooOrderId === activeOrderId) ?? null;
+  const displayOrder = detailQuery.data ?? orders.find((o) => o.wooOrderId === activeOrderId) ?? null;
 
   function openOrderDetail(order: Order) {
     navigateTo(buildOrderDetailPath(order.wooOrderId));
@@ -494,7 +392,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
 
         <OrderDetailPanel
           canceling={canceling}
-          loading={loadingDetail}
+          loading={detailQuery.loading}
           mode="page"
           noteSaving={noteSaving}
           onAddNote={addInternalNote}
@@ -583,17 +481,4 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
       </Card>
     </section>
   );
-}
-
-function getAuthHeaders(accessToken: string): Record<string, string> {
-  return { Authorization: `Bearer ${accessToken}` };
-}
-
-async function readResponseError(response: Response, fallback: string) {
-  try {
-    const data = (await response.json()) as { message?: unknown };
-    return typeof data.message === 'string' && data.message.trim() ? data.message.trim() : fallback;
-  } catch {
-    return fallback;
-  }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   Alert,
   Button,
@@ -19,11 +19,11 @@ import ReloadOutlined from '@ant-design/icons/es/icons/ReloadOutlined';
 import ShoppingCartOutlined from '@ant-design/icons/es/icons/ShoppingCartOutlined';
 import StopOutlined from '@ant-design/icons/es/icons/StopOutlined';
 import TrophyOutlined from '@ant-design/icons/es/icons/TrophyOutlined';
+import { useApiQuery } from './api/useApiQuery';
 import { formatDate, formatMoney } from './orderFormatters';
 import { statusColors, statusLabels } from './orderMeta';
 import type { OrderReportSummary } from './orderTypes';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
 const { Text, Title } = Typography;
 
 type ReportsViewProps = {
@@ -33,9 +33,17 @@ type ReportsViewProps = {
 };
 
 export function ReportsView({ accessToken, onAuthExpired, onBackToOrders }: ReportsViewProps) {
-  const [report, setReport] = useState<OrderReportSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const {
+    data: report,
+    loading,
+    error,
+    reload,
+  } = useApiQuery<OrderReportSummary>({
+    path: '/api/orders/reports/summary',
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không đọc được báo cáo',
+  });
 
   const statusColumns = useMemo<TableColumnsType<OrderReportSummary['byStatus'][number]>>(
     () => [
@@ -113,43 +121,6 @@ export function ReportsView({ accessToken, onAuthExpired, onBackToOrders }: Repo
     [],
   );
 
-  async function loadReport() {
-    setLoading(true);
-    setError(null);
-
-    if (!accessToken) {
-      setReport(null);
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/orders/reports/summary`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-
-      if (response.status === 401) {
-        onAuthExpired?.();
-        throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-      }
-
-      if (!response.ok) {
-        throw new Error(`Không đọc được báo cáo (${response.status})`);
-      }
-
-      setReport((await response.json()) as OrderReportSummary);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Không đọc được báo cáo');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    void loadReport();
-  }, [accessToken]);
-
   return (
     <section className="orders-mfe reports-mfe">
       <div className="detail-route-header">
@@ -157,7 +128,7 @@ export function ReportsView({ accessToken, onAuthExpired, onBackToOrders }: Repo
           Danh sách đơn
         </Button>
         <Space className="orders-actions" wrap>
-          <Button icon={<ReloadOutlined spin={loading} />} loading={loading} onClick={() => void loadReport()} type="primary">
+          <Button icon={<ReloadOutlined spin={loading} />} loading={loading} onClick={reload} type="primary">
             Tải lại báo cáo
           </Button>
         </Space>

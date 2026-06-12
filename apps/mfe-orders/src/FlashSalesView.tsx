@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -26,11 +26,12 @@ import DeleteOutlined from '@ant-design/icons/es/icons/DeleteOutlined';
 import PlusOutlined from '@ant-design/icons/es/icons/PlusOutlined';
 import ReloadOutlined from '@ant-design/icons/es/icons/ReloadOutlined';
 import ThunderboltOutlined from '@ant-design/icons/es/icons/ThunderboltOutlined';
+import { apiRequest, readRequestError } from './api/client';
+import { useApiQuery } from './api/useApiQuery';
 import { formatDate, formatMoney } from './orderFormatters';
 import type { FlashSaleApplyStatus, FlashSaleCampaign, FlashSaleItem, FlashSaleStatus, FlashSalesResponse } from './flashSaleTypes';
 import type { Product, ProductsResponse, ProductVariation } from './productTypes';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
 const { Text, Title } = Typography;
 
 type FlashSalesViewProps = {
@@ -120,10 +121,7 @@ type BulkEditValues = {
 };
 
 export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewProps) {
-  const [campaigns, setCampaigns] = useState<FlashSaleCampaign[]>([]);
-  const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('');
-  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [syncingCampaignId, setSyncingCampaignId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -149,6 +147,19 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
     if (status) params.set('status', status);
     return params.toString();
   }, [status]);
+
+  const campaignsQuery = useApiQuery<FlashSalesResponse>({
+    path: `/api/flash-sales?${queryString}`,
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không đọc được danh sách Flash Sale',
+    refreshTick,
+  });
+
+  const campaigns = campaignsQuery.data?.items ?? [];
+  const total = campaignsQuery.data?.pagination.total ?? 0;
+  const loading = campaignsQuery.loading;
+  const displayError = error ?? campaignsQuery.error;
 
   const targetOptions = useMemo(() => buildTargetOptions(products), [products]);
   const visibleTargetOptions = useMemo(() => filterTargetOptions(targetOptions, productSearch), [targetOptions, productSearch]);
@@ -303,29 +314,6 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
     [],
   );
 
-  async function loadCampaigns() {
-    setLoading(true);
-    setError(null);
-
-    if (!accessToken) {
-      setCampaigns([]);
-      setTotal(0);
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const data = await requestJson<FlashSalesResponse>(`${API_BASE_URL}/api/flash-sales?${queryString}`, accessToken, onAuthExpired);
-      setCampaigns(data.items);
-      setTotal(data.pagination.total);
-    } catch (requestError) {
-      setError(readRequestError(requestError, 'Không đọc được danh sách Flash Sale'));
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function loadProducts(search = '') {
     if (!accessToken) return;
     const normalizedSearch = search.trim();
@@ -337,7 +325,11 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
     try {
       const params = new URLSearchParams({ page: '1', limit: '50' });
       if (normalizedSearch) params.set('search', normalizedSearch);
-      const data = await requestJson<ProductsResponse>(`${API_BASE_URL}/api/products?${params}`, accessToken, onAuthExpired);
+      const data = await apiRequest<ProductsResponse>(`/api/products?${params}`, {
+        accessToken,
+        onAuthExpired,
+        fallbackError: 'Không tải được sản phẩm',
+      });
       if (requestId !== productSearchRequestRef.current) {
         return;
       }
@@ -537,9 +529,11 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
     setError(null);
 
     try {
-      await requestJson<FlashSaleCampaign>(`${API_BASE_URL}/api/flash-sales`, accessToken!, onAuthExpired, {
+      await apiRequest<FlashSaleCampaign>('/api/flash-sales', {
+        accessToken: accessToken!,
+        onAuthExpired,
         method: 'POST',
-        body: JSON.stringify({
+        body: {
           name: values.name,
           startsAt: new Date(values.startsAt).toISOString(),
           endsAt: new Date(values.endsAt).toISOString(),
@@ -550,7 +544,8 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
             campaignStockQuantity: item.campaignStockQuantity,
             purchaseLimit: item.purchaseLimit,
           })),
-        }),
+        },
+        fallbackError: 'Không tạo được chiến dịch Flash Sale',
       });
       setCreateOpen(false);
       setRefreshTick((tick) => tick + 1);
@@ -578,8 +573,11 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
     setError(null);
 
     try {
-      await requestJson<FlashSaleCampaign>(`${API_BASE_URL}/api/flash-sales/${campaign.id}/${action}`, accessToken!, onAuthExpired, {
+      await apiRequest<FlashSaleCampaign>(`/api/flash-sales/${campaign.id}/${action}`, {
+        accessToken: accessToken!,
+        onAuthExpired,
         method: 'POST',
+        fallbackError: 'Không cập nhật được chiến dịch Flash Sale',
       });
       setRefreshTick((tick) => tick + 1);
     } catch (requestError) {
@@ -588,10 +586,6 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
       setSyncingCampaignId(null);
     }
   }
-
-  useEffect(() => {
-    void loadCampaigns();
-  }, [queryString, refreshTick, accessToken]);
 
   return (
     <section className="orders-mfe flash-sales-mfe">
@@ -618,13 +612,13 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
             <Select className="orders-status" onChange={setStatus} options={campaignStatusOptions} value={status} />
           </Space>
           <Space className="orders-actions" wrap>
-            <Button icon={<ReloadOutlined spin={loading} />} loading={loading} onClick={loadCampaigns}>
+            <Button icon={<ReloadOutlined spin={loading} />} loading={loading} onClick={campaignsQuery.reload}>
               Làm mới
             </Button>
           </Space>
         </div>
 
-        {error ? <Alert className="orders-alert" description={error} showIcon type="error" /> : null}
+        {displayError ? <Alert className="orders-alert" description={displayError} showIcon type="error" /> : null}
 
         <div className="orders-list">
           <Table<FlashSaleCampaign>
@@ -1215,44 +1209,4 @@ function formatVariationAttributes(variation: ProductVariation) {
       return option ? `${label}: ${option}` : label;
     })
     .join(' / ');
-}
-
-async function requestJson<T>(
-  url: string,
-  accessToken: string,
-  onAuthExpired?: () => void,
-  init: RequestInit = {},
-): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-      ...init.headers,
-    },
-  });
-
-  if (response.status === 401) {
-    onAuthExpired?.();
-    throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-  }
-
-  if (!response.ok) {
-    throw new Error(await readResponseError(response, `Request failed (${response.status})`));
-  }
-
-  return response.json() as Promise<T>;
-}
-
-async function readResponseError(response: Response, fallback: string) {
-  try {
-    const data = (await response.json()) as { message?: unknown };
-    return typeof data.message === 'string' && data.message.trim() ? data.message.trim() : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function readRequestError(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
 }

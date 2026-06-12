@@ -25,6 +25,7 @@ import ReloadOutlined from '@ant-design/icons/es/icons/ReloadOutlined';
 import ShopOutlined from '@ant-design/icons/es/icons/ShopOutlined';
 import ThunderboltOutlined from '@ant-design/icons/es/icons/ThunderboltOutlined';
 import WarningOutlined from '@ant-design/icons/es/icons/WarningOutlined';
+import { ApiError } from '../api/client';
 import { buildShopeeConnectPath, navigateTo } from '../appRoutes';
 import {
   addFlashSaleItems,
@@ -100,7 +101,7 @@ export function ShopeeFlashSaleView({ accessToken, onAuthExpired }: FlashSaleVie
         setSelectedShopId(data.shops[0].shopId);
       }
     } catch (err) {
-      if (err instanceof Error && err.message.includes('401')) { onAuthExpired?.(); return; }
+      if (err instanceof ApiError && err.status === 401) { onAuthExpired?.(); return; }
       setConfigured(false);
     } finally {
       setLoadingStatus(false);

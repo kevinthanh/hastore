@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Alert, Button, Card, Col, Empty, Flex, Row, Select, Space, Typography } from 'antd';
 import CheckSquareOutlined from '@ant-design/icons/es/icons/CheckSquareOutlined';
 import DollarOutlined from '@ant-design/icons/es/icons/DollarOutlined';
@@ -9,10 +9,10 @@ import RollbackOutlined from '@ant-design/icons/es/icons/RollbackOutlined';
 import ShoppingCartOutlined from '@ant-design/icons/es/icons/ShoppingCartOutlined';
 import StopOutlined from '@ant-design/icons/es/icons/StopOutlined';
 import TruckOutlined from '@ant-design/icons/es/icons/TruckOutlined';
+import { useApiQuery } from './api/useApiQuery';
 import { formatMoney } from './orderFormatters';
 import type { OverviewSummary } from './overviewTypes';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
 const { Text, Title } = Typography;
 
 type OverviewViewProps = {
@@ -29,48 +29,19 @@ const waitingIcons: Record<string, React.ReactNode> = {
 };
 
 export function OverviewView({ accessToken, onAuthExpired }: OverviewViewProps) {
-  const [overview, setOverview] = useState<OverviewSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: overview,
+    loading,
+    error,
+    reload,
+  } = useApiQuery<OverviewSummary>({
+    path: '/api/overview',
+    accessToken,
+    onAuthExpired,
+    fallbackError: 'Không đọc được dữ liệu tổng quan',
+  });
 
   const chartData = useMemo(() => overview?.revenueSeries ?? [], [overview]);
-
-  async function loadOverview() {
-    setLoading(true);
-    setError(null);
-
-    if (!accessToken) {
-      setOverview(null);
-      setError('Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.');
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/overview`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-
-      if (response.status === 401) {
-        onAuthExpired?.();
-        throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
-      }
-
-      if (!response.ok) {
-        throw new Error(`Không đọc được dữ liệu tổng quan (${response.status})`);
-      }
-
-      setOverview((await response.json()) as OverviewSummary);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Không đọc được dữ liệu tổng quan');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    void loadOverview();
-  }, [accessToken]);
 
   return (
     <section className="orders-mfe overview-mfe">
@@ -81,7 +52,7 @@ export function OverviewView({ accessToken, onAuthExpired }: OverviewViewProps) 
           </Title>
           <Text type="secondary">Theo dõi nhanh doanh thu, đơn hàng, sản phẩm và tồn kho.</Text>
         </div>
-        <Button icon={<ReloadOutlined spin={loading} />} loading={loading} onClick={() => void loadOverview()} type="primary">
+        <Button icon={<ReloadOutlined spin={loading} />} loading={loading} onClick={reload} type="primary">
           Tải lại
         </Button>
       </div>

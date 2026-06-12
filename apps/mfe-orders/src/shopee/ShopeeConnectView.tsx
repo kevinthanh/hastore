@@ -18,6 +18,7 @@ import DisconnectOutlined from '@ant-design/icons/es/icons/DisconnectOutlined';
 import PlusOutlined from '@ant-design/icons/es/icons/PlusOutlined';
 import ShopOutlined from '@ant-design/icons/es/icons/ShopOutlined';
 import ThunderboltOutlined from '@ant-design/icons/es/icons/ThunderboltOutlined';
+import { ApiError } from '../api/client';
 import { buildShopeeFlashSalePath, navigateTo } from '../appRoutes';
 import { disconnectShop, fetchShopeeAuthUrl, fetchShopeeStatus, saveShopeePartnerConfig } from './shopee.api';
 import type { ShopeeConnectedShop, ShopeeStatus } from './shopee.types';
@@ -52,7 +53,7 @@ export function ShopeeConnectView({ accessToken, onAuthExpired }: Props) {
     try {
       setStatus(await fetchShopeeStatus(accessToken!));
     } catch (err) {
-      if (err instanceof Error && err.message.includes('401')) { onAuthExpired?.(); return; }
+      if (err instanceof ApiError && err.status === 401) { onAuthExpired?.(); return; }
       setError(err instanceof Error ? err.message : 'Không tải được trạng thái');
     } finally {
       setLoading(false);
