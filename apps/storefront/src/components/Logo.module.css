@@ -1,0 +1,14 @@
+.logo {
+  color: var(--pink);
+  font-size: 32px;
+  font-weight: 900;
+  letter-spacing: -1.5px;
+  line-height: 1;
+}
+
+@media (max-width: 767px) {
+  .logo {
+    font-size: 24px;
+    letter-spacing: -1px;
+  }
+}

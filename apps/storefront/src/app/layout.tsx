@@ -1,0 +1,48 @@
+import type { Metadata, Viewport } from 'next';
+import { Roboto } from 'next/font/google';
+import { AntdRegistry } from '@ant-design/nextjs-registry';
+import { ConfigProvider } from 'antd';
+import viVN from 'antd/locale/vi_VN';
+import type { ReactNode } from 'react';
+import { MobileNav } from '@/components/MobileNav';
+import { SiteFooter } from '@/components/SiteFooter';
+import { SiteHeader } from '@/components/SiteHeader';
+import { site } from '@/config/site';
+import { getCategories } from '@/lib/api';
+import { storefrontTheme } from '@/theme/theme';
+import './globals.css';
+
+const roboto = Roboto({
+  subsets: ['vietnamese', 'latin'],
+  variable: '--font-roboto',
+  display: 'swap',
+});
+
+export const metadata: Metadata = {
+  title: { default: site.name, template: `%s | ${site.name}` },
+  description: site.description,
+};
+
+export const viewport: Viewport = {
+  themeColor: '#e11d74',
+};
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // API lỗi thì vẫn hiện khung trang, chỉ thiếu danh mục.
+  const categories = await getCategories().catch(() => []);
+
+  return (
+    <html lang="vi" className={roboto.variable}>
+      <body>
+        <AntdRegistry>
+          <ConfigProvider locale={viVN} theme={storefrontTheme}>
+            <SiteHeader />
+            <main className="container page">{children}</main>
+            <SiteFooter categories={categories} />
+            <MobileNav categories={categories} />
+          </ConfigProvider>
+        </AntdRegistry>
+      </body>
+    </html>
+  );
+}

@@ -10,6 +10,68 @@
 4. **No emoji, no long dashes.** Plain text only.
 5. **Never guess.** Do not assume API signatures, versions, flags, commit SHAs, or package names. Verify by reading source code or documentation before asserting.
 
+## Karpathy Guidelines: Applies Every Conversation
+
+Source: `.claude/skills/karpathy-guidelines/SKILL.md` (multica-ai/andrej-karpathy-skills, MIT).
+
+**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+### 1. Think Before Coding
+
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
+
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them - don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
+
+### 2. Simplicity First
+
+**Minimum code that solves the problem. Nothing speculative.**
+
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+### 3. Surgical Changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it - don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that YOUR changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+The test: Every changed line should trace directly to the user's request.
+
+### 4. Goal-Driven Execution
+
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+```
+
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
 # CLAUDE.md
 
 Project instructions for Claude Code when working in this repository.
@@ -32,6 +94,7 @@ Project instructions for Claude Code when working in this repository.
 - `apps/api`: Fastify + TypeScript ESM backend with Prisma/PostgreSQL, JWT auth, WooCommerce sync/webhooks, Shopee integration, and SSE order events.
 - `apps/admin-shell`: React 19 + Vite + Ant Design admin host shell. Owns auth, session, main layout, routing, and consumes the orders remote via Module Federation.
 - `apps/mfe-orders`: React 19 + Vite + Ant Design Module Federation remote exposing `./OrdersApp`. Owns overview, orders, products, reports, flash sales, Shopee, and TikTok calculator views.
+- `apps/storefront`: Next.js (App Router) + React 19 + Ant Design customer-facing website. Independent of Module Federation. Fetches `/api/public/*` server-side through `src/lib/api.ts` (`API_URL`, default `http://localhost:4000`). Site info lives in `src/config/site.ts`, theme in `src/theme/theme.ts`.
 
 ## Common Commands
 
@@ -41,6 +104,7 @@ Project instructions for Claude Code when working in this repository.
 - Run orders remote dev server only: `pnpm dev:orders`
 - Build orders remote: `pnpm build:orders`
 - Preview orders remote entry: `pnpm preview:orders`
+- Run storefront only: `pnpm dev:storefront`
 - Run full local stack: `pnpm dev:full`
 - Build all workspaces: `pnpm build`
 - Typecheck all workspaces: `pnpm typecheck`
@@ -49,6 +113,7 @@ Project instructions for Claude Code when working in this repository.
 - Prisma generate: `pnpm prisma:generate`
 - Prisma migrate dev: `pnpm prisma:migrate`
 - Seed admin account: `pnpm seed:admin`
+- Seed categories and sample products: `pnpm seed:sample` (delete sample products: `pnpm seed:sample --remove`)
 - Local PostgreSQL: `docker compose up -d postgres`
 - Bundle analysis: `pnpm analyze:admin` or `pnpm analyze:orders`
 
@@ -57,6 +122,7 @@ Project instructions for Claude Code when working in this repository.
 - API runs on `http://localhost:4000`.
 - Admin shell runs on `http://localhost:5173`.
 - Orders remote dev runs on `http://localhost:5174`.
+- Storefront runs on `http://localhost:5175`.
 - Orders remote preview entry is `http://localhost:4174/assets/remoteEntry.js`.
 - For Module Federation development, build and preview the remote before loading it in the host, or run `pnpm dev:full`.
 
@@ -77,7 +143,14 @@ Project instructions for Claude Code when working in this repository.
 - Prisma client access lives in `apps/api/src/database/prisma.ts`.
 - Feature code is under `apps/api/src/modules/<feature>`.
 - Prefer route/service/repository separation where the existing module already uses it.
+- `User` holds back-office admins only; any other role is rejected. Store customers must never be stored there.
+- Public storefront endpoints live in `apps/api/src/modules/storefront` under `/api/public/*`. List every returned field explicitly; never expose cost price, wholesale price or stock quantity.
 - Main endpoints include:
+  - `GET /api/public/categories`
+  - `GET /api/public/products`
+  - `GET /api/public/products/:slug`
+  - `GET /api/public/flash-sales/active`
+  - `POST /api/public/cart/quote`, `POST /api/public/orders`, `POST /api/public/orders/lookup` (guest checkout; prices are always computed server side; `SHIPPING_FEE` env is optional)
   - `GET /health`
   - `POST /api/auth/login`
   - `GET /api/auth/me`
@@ -107,6 +180,7 @@ Project instructions for Claude Code when working in this repository.
 - For API changes, run `pnpm --filter @hastore/api run typecheck`.
 - For admin shell changes, run `pnpm --filter @hastore/admin-shell run typecheck`.
 - For orders remote changes, run `pnpm --filter @hastore/mfe-orders run typecheck`.
+- For storefront changes, run `pnpm --filter @hastore/storefront run typecheck` and `pnpm --filter @hastore/storefront run build`.
 - For cross-app changes, run `pnpm typecheck` and then `pnpm build`.
 - For Prisma schema changes, run `pnpm prisma:generate` and `pnpm prisma:migrate` as appropriate.
 - For federation or deployment-sensitive frontend changes, also verify `pnpm build:orders`, `pnpm preview:orders`, and `pnpm dev:admin` or `pnpm dev:full`.

@@ -19,6 +19,7 @@ export type AppConfig = {
   returnSheetPollSeconds: number;
   googleSaEmail: string | null;
   googleSaPrivateKey: string | null;
+  shippingFee: number | null;
 };
 
 export function loadConfig(): AppConfig {
@@ -44,6 +45,8 @@ export function loadConfig(): AppConfig {
     googleSaEmail: readOptionalEnv('GOOGLE_SA_EMAIL'),
     // Private key trong .env dùng \n thay cho xuống dòng thật.
     googleSaPrivateKey: readOptionalEnv('GOOGLE_SA_PRIVATE_KEY')?.replace(/\\n/g, '\n') ?? null,
+    // Phí giao hàng cố định cho đơn đặt trên web. Bỏ trống thì web báo "cửa hàng sẽ báo phí".
+    shippingFee: readOptionalAmountEnv('SHIPPING_FEE'),
   };
 }
 
@@ -64,6 +67,22 @@ function readRequiredEnv(name: string): string {
   }
 
   return value;
+}
+
+function readOptionalAmountEnv(name: string): number | null {
+  const value = readOptionalEnv(name);
+
+  if (value === null) {
+    return null;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(`Invalid amount environment variable ${name}: ${value}`);
+  }
+
+  return parsed;
 }
 
 function readPort(value: string): number {

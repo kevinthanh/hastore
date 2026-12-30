@@ -8,6 +8,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      '**/.next/**',
       '**/node_modules/**',
       '**/.turbo/**',
       '**/*.log',
@@ -26,7 +27,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/admin-shell/src/**/*.{ts,tsx}', 'apps/mfe-orders/src/**/*.{ts,tsx}'],
+    files: ['apps/admin-shell/src/**/*.{ts,tsx}', 'apps/mfe-orders/src/**/*.{ts,tsx}', 'apps/storefront/src/**/*.{ts,tsx}'],
     extends: [reactHooks.configs.flat['recommended-latest']],
     languageOptions: {
       globals: globals.browser,

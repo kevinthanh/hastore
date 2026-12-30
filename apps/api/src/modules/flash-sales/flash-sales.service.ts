@@ -132,7 +132,9 @@ export class FlashSalesService {
         items: {
           where: {
             applyStatus: APPLY_STATUSES.applied,
+            product: { status: 'publish' },
           },
+          include: { product: { select: { slug: true } } },
           orderBy: [{ createdAt: 'asc' }],
         },
       },
@@ -160,6 +162,7 @@ export class FlashSalesService {
             targetKey: item.targetKey,
             productId: item.productId,
             variationId: item.variationId,
+            productSlug: item.product.slug,
             productName: item.productName,
             variationName: item.variationName,
             sku: item.sku,

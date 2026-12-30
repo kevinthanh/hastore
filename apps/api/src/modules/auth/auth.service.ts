@@ -3,6 +3,9 @@ import { hashPassword, verifyPassword } from './password.js';
 import { createPasswordResetExpiry, createPasswordResetToken, hashPasswordResetToken } from './reset-token.js';
 import type { AuthUser } from './auth.types.js';
 
+// Bảng User chỉ dành cho người quản trị. Tài khoản có role khác không được đăng nhập hay gọi API quản trị.
+const ADMIN_ROLE = 'admin';
+
 export class AuthService {
   constructor(private readonly prisma: PrismaDb) {}
 
@@ -38,7 +41,7 @@ export class AuthService {
       },
     });
 
-    if (!user || user.status !== 'active') {
+    if (!user || user.status !== 'active' || user.role !== ADMIN_ROLE) {
       return null;
     }
 
@@ -169,6 +172,7 @@ export class AuthService {
     return this.prisma.user.findFirst({
       where: {
         status: 'active',
+        role: ADMIN_ROLE,
         OR: [
           { email: normalizedIdentifier },
           { username: normalizedIdentifier },

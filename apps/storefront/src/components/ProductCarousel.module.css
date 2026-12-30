@@ -1,0 +1,52 @@
+.carousel {
+  position: relative;
+}
+
+.track {
+  display: flex;
+  overflow-x: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.item {
+  flex: 0 0 20%;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+.carousel .previous,
+.carousel .next {
+  position: absolute;
+  z-index: 1;
+  top: 35%;
+  color: var(--pink);
+}
+
+.carousel .previous {
+  left: -12px;
+}
+
+.carousel .next {
+  right: -12px;
+}
+
+@media (max-width: 1023px) {
+  .item {
+    flex-basis: 33.333%;
+  }
+}
+
+@media (max-width: 767px) {
+  .item {
+    flex-basis: 42%;
+  }
+
+  .carousel .previous,
+  .carousel .next {
+    display: none;
+  }
+}

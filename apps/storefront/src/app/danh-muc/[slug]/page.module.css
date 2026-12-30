@@ -1,0 +1,18 @@
+.children {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.child {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+.child:hover {
+  border-color: var(--pink);
+  color: var(--pink);
+}

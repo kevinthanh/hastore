@@ -1,0 +1,72 @@
+.card {
+  display: block;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+
+.card:hover {
+  border-color: var(--pink);
+}
+
+.imageBox {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  aspect-ratio: 1;
+  background: var(--page-bg);
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.soldOut {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 4px;
+  background: rgb(0 0 0 / 60%);
+  color: #ffffff;
+  font-size: 13px;
+  text-align: center;
+}
+
+.name {
+  display: -webkit-box;
+  overflow: hidden;
+  min-height: 42px;
+  margin: 8px 0 4px;
+  -webkit-box-orient: vertical;
+  font-size: 14px;
+  font-weight: 500;
+  -webkit-line-clamp: 2;
+}
+
+.prices {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.price {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.discount {
+  padding: 0 5px;
+  border: 1px solid var(--pink);
+  border-radius: 6px;
+  color: var(--pink);
+  font-size: 12px;
+}
+
+.originalPrice {
+  color: var(--text-muted);
+  font-size: 12px;
+}

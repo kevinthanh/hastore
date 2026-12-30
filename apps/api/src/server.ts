@@ -12,6 +12,8 @@ import { registerOverviewRoutes } from './modules/overview/overview.routes.js';
 import { registerProductRoutes } from './modules/products/products.routes.js';
 import { registerReturnRoutes } from './modules/returns/returns.routes.js';
 import { startReturnSheetScheduler } from './modules/returns/returns.scheduler.js';
+import { registerCheckoutRoutes } from './modules/storefront/checkout.routes.js';
+import { registerStorefrontRoutes } from './modules/storefront/storefront.routes.js';
 import { registerUploadRoutes } from './modules/uploads/uploads.routes.js';
 
 declare module 'fastify' {
@@ -55,6 +57,8 @@ export async function buildServer(): Promise<FastifyInstance> {
   await registerInventoryRoutes(app);
   await registerFlashSaleRoutes(app);
   await registerReturnRoutes(app);
+  await registerStorefrontRoutes(app);
+  await registerCheckoutRoutes(app);
   await registerUploadRoutes(app);
 
   const flashSaleScheduler = startFlashSaleScheduler(app);

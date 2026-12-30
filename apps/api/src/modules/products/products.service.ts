@@ -7,9 +7,9 @@ const PRODUCT_STATUSES = new Set(['publish', 'draft', 'private']);
 const OPEN_CAMPAIGN_STATUSES = ['scheduled', 'active'];
 const MAX_VARIATIONS_PER_PRODUCT = 200;
 
-const VARIATION_ORDER_BY = [{ sortOrder: 'asc' }, { createdAt: 'asc' }] satisfies Prisma.ProductVariationOrderByWithRelationInput[];
+export const VARIATION_ORDER_BY = [{ sortOrder: 'asc' }, { createdAt: 'asc' }] satisfies Prisma.ProductVariationOrderByWithRelationInput[];
 
-type ProductWithVariations = Prisma.ProductGetPayload<{
+export type ProductWithVariations = Prisma.ProductGetPayload<{
   include: {
     variations: true;
   };
@@ -216,15 +216,21 @@ export class ProductsService {
     return toProductPayload(copy);
   }
 
-  /** Danh sách loại và nhãn hiệu đang dùng, để gợi ý khi nhập và lọc. */
+  /** Danh mục của web và các loại, nhãn hiệu đang dùng, để gợi ý khi nhập và lọc. */
   async getFacets() {
-    const [categories, brands] = await Promise.all([
+    const [categories, usedCategories, brands] = await Promise.all([
+      this.prisma.category.findMany({ select: { name: true }, orderBy: { name: 'asc' } }),
       this.prisma.product.findMany({ where: { category: { not: null } }, distinct: ['category'], select: { category: true }, orderBy: { category: 'asc' } }),
       this.prisma.product.findMany({ where: { brand: { not: null } }, distinct: ['brand'], select: { brand: true }, orderBy: { brand: 'asc' } }),
     ]);
 
     return {
-      categories: categories.map((row) => row.category).filter((value): value is string => Boolean(value)),
+      categories: [
+        ...new Set([
+          ...categories.map((row) => row.name),
+          ...usedCategories.map((row) => row.category).filter((value): value is string => Boolean(value)),
+        ]),
+      ],
       brands: brands.map((row) => row.brand).filter((value): value is string => Boolean(value)),
     };
   }
@@ -813,7 +819,7 @@ function buildProductWhere(input: ListProductsInput): Prisma.ProductWhereInput {
   return where;
 }
 
-function filterProductsBySearch(products: ProductWithVariations[], search: string) {
+export function filterProductsBySearch(products: ProductWithVariations[], search: string) {
   const normalizedQuery = normalizeSearchText(search);
   const compactQuery = normalizedQuery.replace(/\s+/g, '');
   const queryTokens = normalizedQuery.split(' ').filter(Boolean);
