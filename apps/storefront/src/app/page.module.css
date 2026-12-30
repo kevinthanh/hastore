@@ -4,8 +4,25 @@
   gap: 16px;
 }
 
-.sidebar {
-  align-self: start;
+.side {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+/* Menu danh mục con phải nổi trên banner. */
+.categories {
+  position: relative;
+  z-index: 2;
+}
+
+.srOnly {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .sections {
@@ -45,7 +62,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .sidebar {
+  .side {
     display: none;
   }
 

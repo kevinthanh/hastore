@@ -149,6 +149,7 @@ Project instructions for Claude Code when working in this repository.
   - `GET /api/public/categories`
   - `GET /api/public/products`
   - `GET /api/public/products/:slug`
+  - `GET /api/public/banners` (admin CRUD under `/api/banners`; positions are defined in `modules/banners`)
   - `GET /api/public/flash-sales/active`
   - `POST /api/public/cart/quote`, `POST /api/public/orders`, `POST /api/public/orders/lookup` (guest checkout; prices are always computed server side; `SHIPPING_FEE` env is optional)
   - `GET /health`

@@ -27,6 +27,7 @@ declare module 'mfe_orders/OrdersApp' {
       | 'products'
       | 'inventory'
       | 'flash-sales'
+      | 'banners'
       | 'returns'
       | 'reports'
       | 'profit-calculator'

@@ -1,0 +1,57 @@
+.slider {
+  overflow: hidden;
+  min-width: 0;
+  border-radius: var(--radius);
+}
+
+.image {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+}
+
+.wide {
+  aspect-ratio: 49 / 16;
+}
+
+.tall {
+  aspect-ratio: 5 / 8;
+}
+
+.floating {
+  position: fixed;
+  right: 16px;
+  bottom: 96px;
+  z-index: 20;
+  width: 100px;
+}
+
+.floatingImage {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+}
+
+.close {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: #555555;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+@media (max-width: 767px) {
+  .floating {
+    right: 8px;
+    bottom: 76px;
+    width: 76px;
+  }
+}

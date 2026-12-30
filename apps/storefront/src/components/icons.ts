@@ -3,6 +3,7 @@
 // @ant-design/icons gọi createContext khi nạp nên server component phải import icon qua file này.
 export {
   AppstoreOutlined,
+  CloseOutlined,
   DeleteOutlined,
   FileSearchOutlined,
   FilterOutlined,

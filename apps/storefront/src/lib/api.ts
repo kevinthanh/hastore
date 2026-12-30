@@ -68,6 +68,19 @@ async function getJson<T>(path: string): Promise<T | null> {
   return response.json() as Promise<T>;
 }
 
+export type Banner = {
+  id: string;
+  position: 'home_top' | 'home_sidebar' | 'home_middle' | 'floating';
+  title: string;
+  imageUrl: string;
+  linkUrl: string | null;
+};
+
+export async function getBanners() {
+  const result = await getJson<{ items: Banner[] }>('/banners');
+  return result?.items ?? [];
+}
+
 export const getCategories = cache(async () => {
   const result = await getJson<{ items: Category[] }>('/categories');
   return result?.items ?? [];

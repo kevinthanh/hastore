@@ -5,6 +5,7 @@ import CalculatorOutlined from '@ant-design/icons/es/icons/CalculatorOutlined';
 import DashboardOutlined from '@ant-design/icons/es/icons/DashboardOutlined';
 import MenuFoldOutlined from '@ant-design/icons/es/icons/MenuFoldOutlined';
 import MenuUnfoldOutlined from '@ant-design/icons/es/icons/MenuUnfoldOutlined';
+import PictureOutlined from '@ant-design/icons/es/icons/PictureOutlined';
 import SettingOutlined from '@ant-design/icons/es/icons/SettingOutlined';
 import ShopOutlined from '@ant-design/icons/es/icons/ShopOutlined';
 import ShoppingCartOutlined from '@ant-design/icons/es/icons/ShoppingCartOutlined';
@@ -43,6 +44,7 @@ const navItems: MenuProps['items'] = [
     ],
   },
   { key: 'flash-sales', icon: <ThunderboltOutlined />, label: 'Flash Sale' },
+  { key: 'banners', icon: <PictureOutlined />, label: 'Banner quảng cáo' },
   { key: 'reports', icon: <BarChartOutlined />, label: 'Báo cáo' },
   { key: 'profit-calculator', icon: <CalculatorOutlined />, label: 'Tính lỗ lãi Sàn' },
   { key: 'try-on', icon: <ExperimentOutlined />, label: 'Thử sản phẩm AR' },
@@ -96,6 +98,7 @@ export function Sidebar({ collapsed, onCollapse }: SidebarProps) {
       products: '/products',
       inventory: '/inventory',
       'flash-sales': '/flash-sales',
+      banners: '/banners',
       returns: '/returns',
       reports: '/reports',
       'profit-calculator': '/profit-calculator',

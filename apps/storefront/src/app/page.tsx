@@ -1,8 +1,10 @@
+import { BannerSlider } from '@/components/BannerSlider';
 import { CategoryList } from '@/components/CategoryList';
 import { Countdown } from '@/components/Countdown';
+import { FloatingBanner } from '@/components/FloatingBanner';
 import { ProductSection } from '@/components/ProductSection';
 import { site } from '@/config/site';
-import { getActiveFlashSales, getCategories, getProducts, type FlashSale } from '@/lib/api';
+import { getActiveFlashSales, getBanners, getCategories, getProducts, type Banner, type FlashSale } from '@/lib/api';
 import { categoryPath } from '@/lib/paths';
 import styles from './page.module.css';
 
@@ -12,7 +14,8 @@ const FEATURED_CATEGORY_COUNT = 4;
 export default async function HomePage() {
   const categories = await getCategories();
   const featuredCategories = categories.slice(0, FEATURED_CATEGORY_COUNT);
-  const [flashSales, onSale, bestsellers, newest, ...featuredProducts] = await Promise.all([
+  const [banners, flashSales, onSale, bestsellers, newest, ...featuredProducts] = await Promise.all([
+    getBanners(),
     getActiveFlashSales(),
     readSection({ onSale: 'true' }),
     readSection({ sold: 'true', sort: 'bestselling' }),
@@ -20,16 +23,31 @@ export default async function HomePage() {
     ...featuredCategories.map((category) => readSection({ category: category.slug })),
   ]);
 
+  const bannersAt = (position: Banner['position']) => banners.filter((banner) => banner.position === position);
+  const topBanners = bannersAt('home_top');
+  const floatingBanner = bannersAt('floating')[0];
+
   return (
     <div className={styles.layout}>
-      <aside className={`card ${styles.sidebar}`} aria-label="Danh mục sản phẩm">
-        <CategoryList categories={categories} />
-      </aside>
+      <div className={styles.side}>
+        <aside className={`card ${styles.categories}`} aria-label="Danh mục sản phẩm">
+          <CategoryList categories={categories} />
+        </aside>
+        <BannerSlider banners={bannersAt('home_sidebar')} shape="tall" />
+      </div>
       <div className={styles.sections}>
-        <section className={styles.hero}>
-          <h1>{site.name}</h1>
-          <p>{site.description}</p>
-        </section>
+        {topBanners.length ? (
+          <>
+            <h1 className={styles.srOnly}>{site.name}</h1>
+            <BannerSlider banners={topBanners} shape="wide" />
+          </>
+        ) : (
+          <section className={styles.hero}>
+            <h1>{site.name}</h1>
+            <p>{site.description}</p>
+          </section>
+        )}
+        <BannerSlider banners={bannersAt('home_middle')} shape="wide" />
         {flashSales.map((flashSale) => (
           <ProductSection
             key={flashSale.id}
@@ -50,6 +68,7 @@ export default async function HomePage() {
           />
         ))}
       </div>
+      {floatingBanner ? <FloatingBanner banner={floatingBanner} /> : null}
     </div>
   );
 }

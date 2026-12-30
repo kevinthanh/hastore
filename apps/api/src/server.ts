@@ -12,6 +12,7 @@ import { registerOverviewRoutes } from './modules/overview/overview.routes.js';
 import { registerProductRoutes } from './modules/products/products.routes.js';
 import { registerReturnRoutes } from './modules/returns/returns.routes.js';
 import { startReturnSheetScheduler } from './modules/returns/returns.scheduler.js';
+import { registerBannerRoutes } from './modules/banners/banners.routes.js';
 import { registerCheckoutRoutes } from './modules/storefront/checkout.routes.js';
 import { registerStorefrontRoutes } from './modules/storefront/storefront.routes.js';
 import { registerUploadRoutes } from './modules/uploads/uploads.routes.js';
@@ -59,6 +60,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   await registerReturnRoutes(app);
   await registerStorefrontRoutes(app);
   await registerCheckoutRoutes(app);
+  await registerBannerRoutes(app);
   await registerUploadRoutes(app);
 
   const flashSaleScheduler = startFlashSaleScheduler(app);

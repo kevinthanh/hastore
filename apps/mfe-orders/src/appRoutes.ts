@@ -10,6 +10,7 @@ export type AppRoute =
   | { name: 'product-edit'; id: string }
   | { name: 'product-detail'; id: string }
   | { name: 'flash-sales' }
+  | { name: 'banners' }
   | { name: 'returns' }
   | { name: 'reports' }
   | { name: 'profit-calculator'; tab?: 'shopee' | 'tiktok' }
@@ -24,6 +25,7 @@ export type AppRouteKey =
   | 'products'
   | 'inventory'
   | 'flash-sales'
+  | 'banners'
   | 'returns'
   | 'reports'
   | 'profit-calculator'
@@ -88,6 +90,10 @@ export function readAppRoute(pathname = window.location.pathname): AppRoute {
     return { name: 'flash-sales' };
   }
 
+  if (/^\/banners\/?$/.test(pathname)) {
+    return { name: 'banners' };
+  }
+
   if (/^\/returns\/?$/.test(pathname)) {
     return { name: 'returns' };
   }
@@ -144,6 +150,10 @@ export function readAppRouteFromShell(routeKey: AppRouteKey | undefined, pathnam
 
   if (routeKey === 'flash-sales') {
     return { name: 'flash-sales' };
+  }
+
+  if (routeKey === 'banners') {
+    return { name: 'banners' };
   }
 
   if (routeKey === 'returns') {
