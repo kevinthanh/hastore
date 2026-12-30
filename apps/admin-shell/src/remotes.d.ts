@@ -28,6 +28,8 @@ declare module 'mfe_orders/OrdersApp' {
       | 'inventory'
       | 'flash-sales'
       | 'banners'
+      | 'customers'
+      | 'vouchers'
       | 'returns'
       | 'reports'
       | 'profit-calculator'

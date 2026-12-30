@@ -41,10 +41,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <body>
         <AntdRegistry>
           <ConfigProvider locale={viVN} theme={storefrontTheme}>
-            <SiteHeader customerName={customer?.name} />
+            <SiteHeader customer={customer ?? undefined} />
             <main className="container page">{children}</main>
             <SiteFooter categories={categories} />
-            <MobileNav categories={categories} />
+            <MobileNav categories={categories} customer={customer ?? undefined} />
           </ConfigProvider>
         </AntdRegistry>
       </body>

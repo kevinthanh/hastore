@@ -39,11 +39,13 @@ export default async function ProductPage({ params }: Props) {
             <p>{product.description}</p>
           </section>
         ) : null}
-        <ProductSection
-          title="Sản phẩm tương tự"
-          products={relatedProducts}
-          href={rootCategory ? categoryPath(rootCategory.slug) : undefined}
-        />
+        <div id="tuong-tu">
+          <ProductSection
+            title="Sản phẩm tương tự"
+            products={relatedProducts}
+            href={rootCategory ? categoryPath(rootCategory.slug) : undefined}
+          />
+        </div>
       </div>
     </>
   );

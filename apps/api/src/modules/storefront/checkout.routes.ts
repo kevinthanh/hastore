@@ -22,7 +22,8 @@ export async function registerCheckoutRoutes(app: FastifyInstance): Promise<void
 
   app.post('/api/public/cart/quote', async (request, reply) => {
     try {
-      return await service.quote(readItems(toRecord(request.body).items));
+      const body = toRecord(request.body);
+      return await service.quote(readItems(body.items), undefined, readString(body.voucherCode));
     } catch (error) {
       return handleError(reply, error);
     }
@@ -46,7 +47,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance): Promise<void
         }
 
         // Tài khoản lấy từ cookie, không tin mã khách gửi trong nội dung yêu cầu.
-        pending = readCustomerId(app.config, request).then((customerId) => placeOrder(body, customerId));
+        pending = readCustomerId(app.config, app.prisma, request).then((customerId) => placeOrder(body, customerId));
 
         if (requestId) {
           recentOrders.set(requestId, pending);
@@ -77,6 +78,7 @@ export async function registerCheckoutRoutes(app: FastifyInstance): Promise<void
   async function placeOrder(body: Record<string, unknown>, customerId: string | null): Promise<OrderResult> {
     const order = await service.createOrder({
       customerId,
+      voucherCode: readString(body.voucherCode),
       items: readItems(body.items),
       customerName: readString(body.customerName),
       phone: readString(body.phone),

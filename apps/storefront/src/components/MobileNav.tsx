@@ -6,11 +6,13 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import type { Category } from '@/lib/api';
+import type { Customer } from '@/lib/customer';
+import { AccountMenu } from './AccountMenu';
 import { CartBadge } from './CartBadge';
 import { CategoryList } from './CategoryList';
 import styles from './MobileNav.module.css';
 
-export function MobileNav({ categories }: { categories: Category[] }) {
+export function MobileNav({ categories, customer }: { categories: Category[]; customer?: Customer }) {
   const pathname = usePathname();
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
@@ -51,7 +53,19 @@ export function MobileNav({ categories }: { categories: Category[] }) {
             <ShoppingCartOutlined className={styles.icon} />
           </CartBadge>,
         )}
-        {renderLink('/tai-khoan', 'Tài khoản', <UserOutlined />)}
+        {customer ? (
+          <AccountMenu
+            customer={customer}
+            className={`${styles.item} ${pathname === '/tai-khoan' ? styles.active : ''}`}
+          >
+            <span className={styles.icon}>
+              <UserOutlined />
+            </span>
+            Tài khoản
+          </AccountMenu>
+        ) : (
+          renderLink('/tai-khoan', 'Tài khoản', <UserOutlined />)
+        )}
       </nav>
       <Drawer
         open={categoriesOpen}

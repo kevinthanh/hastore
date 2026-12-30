@@ -5,11 +5,15 @@ import type { ReactNode } from 'react';
 import { Logo } from './Logo';
 import styles from './SiteHeader.module.css';
 
-const AUTH_TITLES: Record<string, string> = { '/dang-nhap': 'Đăng nhập', '/dang-ky': 'Đăng ký' };
+const PAGE_TITLES: Record<string, string> = {
+  '/dang-nhap': 'Đăng nhập',
+  '/dang-ky': 'Đăng ký',
+  '/thanh-toan': 'Thanh toán',
+};
 
-/** Trang đăng nhập và đăng ký dùng đầu trang gọn: logo và tên trang. */
+/** Trang đăng nhập, đăng ký và thanh toán dùng đầu trang gọn: logo và tên trang. */
 export function HeaderSwitch({ children }: { children: ReactNode }) {
-  const title = AUTH_TITLES[usePathname()];
+  const title = PAGE_TITLES[usePathname()];
 
   if (!title) return children;
 

@@ -39,8 +39,11 @@ model Order {
   // Chỉ có khi khách đăng nhập lúc đặt trên web.
   customerId String?
   customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  // Mã giảm giá khách dùng khi đặt trên web, lượt dùng được đếm theo cột này.
+  voucherCode String?
 
   @@index([customerId])
+  @@index([voucherCode])
   @@index([status, createdAt])
   @@index([customerPhone])
   @@index([customerEmail])
@@ -367,4 +370,22 @@ model ReturnChangeEvent {
   createdAt   DateTime @default(now())
 
   @@index([createdAt])
+}
+
+model Voucher {
+  id            String    @id @default(cuid())
+  code          String    @unique
+  name          String
+  // amount: giảm số tiền | percent: giảm theo phần trăm
+  type          String
+  value         Int
+  maxDiscount   Int?
+  minOrderTotal Int       @default(0)
+  usageLimit    Int?
+  perPhoneLimit Int?
+  startsAt      DateTime?
+  endsAt        DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 }

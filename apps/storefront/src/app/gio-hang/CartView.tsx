@@ -1,105 +1,36 @@
 'use client';
 
-import { Alert, Button, Empty, Form, Input, InputNumber, Radio, Result, Spin } from 'antd';
+import { Alert, Button, Checkbox, Empty, InputNumber, Popconfirm, Select, Spin } from 'antd';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
-import { DeleteOutlined } from '@/components/icons';
-import { clearCart, isSameItem, MAX_QUANTITY, removeFromCart, setQuantity, useCart, type CartItem } from '@/lib/cart';
-import type { Customer } from '@/lib/customer';
+import { useRouter } from 'next/navigation';
+import { DeleteOutlined, MinusOutlined, PlusOutlined } from '@/components/icons';
+import { VoucherPicker } from '@/components/VoucherPicker';
+import {
+  changeVariation,
+  isSameItem,
+  MAX_QUANTITY,
+  removeFromCart,
+  setQuantity,
+  setSelected,
+  useCart,
+} from '@/lib/cart';
+import { addFavorites } from '@/lib/favorites';
 import { formatPrice } from '@/lib/format';
-import { formatShippingFee, paymentLabels } from '@/lib/orderLabels';
 import { productPath } from '@/lib/paths';
-import { postPublic } from '@/lib/publicApi';
+import { useQuote } from '@/lib/useQuote';
+import { useVoucherCode } from '@/lib/voucher';
 import styles from './page.module.css';
 
-type QuoteLine = CartItem & {
-  slug: string | null;
-  name: string;
-  variationName: string | null;
-  imageUrl: string | null;
-  unitPrice: number | null;
-  lineTotal: number;
-  error: string | null;
-};
-
-type Quote = { items: QuoteLine[]; subtotal: number; shippingFee: number | null; total: number };
-
-type CheckoutForm = { customerName: string; phone: string; address: string; note?: string; paymentMethod: string };
-
-export function CartView({ customer }: { customer?: Customer }) {
+export function CartView() {
+  const router = useRouter();
   const cart = useCart();
-  const cartKey = JSON.stringify(cart);
-  const [quoteState, setQuoteState] = useState<{ key: string; quote?: Quote; error?: string }>({ key: '' });
-  const [reload, setReload] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string>();
-  const [placedOrder, setPlacedOrder] = useState<{ number: string; total: number }>();
-  // Giữ nguyên khi gửi lại do lỗi mạng, để server không tạo hai đơn.
-  const requestId = useRef<string>(undefined);
-
-  useEffect(() => {
-    const items = JSON.parse(cartKey) as CartItem[];
-    if (!items.length) return;
-
-    let active = true;
-    postPublic<Quote>('/cart/quote', { items })
-      .then((quote) => active && setQuoteState({ key: cartKey, quote }))
-      .catch((error: Error) => active && setQuoteState({ key: cartKey, error: error.message }));
-
-    return () => {
-      active = false;
-    };
-  }, [cartKey, reload]);
-
-  const { quote } = quoteState;
-  const stale = quoteState.key !== cartKey;
-  const hasInvalidLine = quote?.items.some((line) => line.error) ?? false;
-
-  async function handleSubmit(values: CheckoutForm) {
-    if (!quote) return;
-    setSubmitting(true);
-    setSubmitError(undefined);
-    requestId.current ??= `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-    try {
-      const order = await postPublic<{ number: string; total: number }>('/orders', {
-        ...values,
-        items: cart,
-        expectedTotal: quote.total,
-        requestId: requestId.current,
-      });
-      setPlacedOrder(order);
-      requestId.current = undefined;
-      clearCart();
-      window.scrollTo({ top: 0 });
-    } catch (error) {
-      setSubmitError((error as Error).message);
-      // Giá hoặc tồn kho có thể vừa đổi.
-      setReload((value) => value + 1);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  if (placedOrder) {
-    return (
-      <div className="card">
-        <Result
-          status="success"
-          title={`Đặt hàng thành công, mã đơn ${placedOrder.number}`}
-          subTitle={`Tổng tiền ${formatPrice(placedOrder.total)}. Shop sẽ gọi cho bạn để xác nhận. Hãy lưu mã đơn để tra cứu.`}
-          extra={[
-            <Button key="lookup" type="primary" href="/tra-cuu-don-hang">
-              Tra cứu đơn hàng
-            </Button>,
-            <Button key="home" href="/">
-              Tiếp tục mua sắm
-            </Button>,
-          ]}
-        />
-      </div>
-    );
-  }
+  const { quote, lines, stale, error, refresh } = useQuote(cart);
+  const voucherCode = useVoucherCode();
+  // Giảm giá chỉ tính trên các món đang chọn.
+  const picked = useQuote(
+    voucherCode ? cart.filter((item) => item.selected && !lines.find((line) => isSameItem(line, item))?.error) : [],
+    voucherCode,
+  );
 
   if (!cart.length) {
     return (
@@ -107,7 +38,8 @@ export function CartView({ customer }: { customer?: Customer }) {
         <Empty description="Giỏ hàng đang trống">
           <Button type="primary" href="/tim-kiem">
             Xem sản phẩm
-          </Button>
+          </Button>{' '}
+          <Button href="/da-thich">Sản phẩm đã thích</Button>
         </Empty>
       </div>
     );
@@ -116,13 +48,8 @@ export function CartView({ customer }: { customer?: Customer }) {
   if (!quote) {
     return (
       <div className={`card ${styles.empty}`}>
-        {quoteState.error ? (
-          <Alert
-            type="error"
-            showIcon
-            title={quoteState.error}
-            action={<Button onClick={() => setReload((value) => value + 1)}>Thử lại</Button>}
-          />
+        {error ? (
+          <Alert type="error" showIcon title={error} action={<Button onClick={refresh}>Thử lại</Button>} />
         ) : (
           <Spin />
         )}
@@ -130,114 +57,176 @@ export function CartView({ customer }: { customer?: Customer }) {
     );
   }
 
-  // Vẽ theo giỏ hiện tại, lấy giá từ lần tính gần nhất.
-  const lines = cart.flatMap((item) => {
-    const line = quote.items.find((candidate) => isSameItem(candidate, item));
-    return line ? [{ ...line, quantity: item.quantity }] : [];
-  });
+  // Dòng lỗi (hết hàng, ngừng bán) không chọn mua được.
+  const buyable = lines.filter((line) => !line.error);
+  const chosen = buyable.filter((line) => line.selected);
+  const invalid = lines.filter((line) => line.error);
+  const ticked = cart.filter((item) => item.selected);
+  const allChosen = buyable.length > 0 && chosen.length === buyable.length;
+  const subtotal = chosen.reduce((sum, line) => sum + (line.unitPrice ?? 0) * line.quantity, 0);
+  const applied = chosen.length && voucherCode && !picked.stale ? picked.quote : undefined;
+  const discount = applied?.discount ?? 0;
+
+  const selectAll = (
+    <Checkbox
+      aria-label="Chọn tất cả"
+      checked={allChosen}
+      indeterminate={!allChosen && chosen.length > 0}
+      disabled={!buyable.length}
+      onChange={(event) => setSelected(buyable, event.target.checked)}
+    />
+  );
 
   return (
-    <div className={styles.layout}>
-      <section className={`card ${styles.panel}`}>
-        <h1 className={styles.title}>Giỏ hàng</h1>
-        <ul className={styles.lines}>
-          {lines.map((line) => (
-            <li key={`${line.productId}:${line.variationId}`} className={styles.line}>
+    <div className={styles.cart}>
+      <h1 className={styles.srOnly}>Giỏ hàng</h1>
+      <div className={`card ${styles.row} ${styles.head}`}>
+        {selectAll}
+        <span>Sản phẩm</span>
+        <span>Đơn giá</span>
+        <span>Số lượng</span>
+        <span>Số tiền</span>
+        <span>Thao tác</span>
+      </div>
+
+      <ul className={`card ${styles.lines}`}>
+        {lines.map((line) => (
+          <li key={`${line.productId}:${line.variationId}`} className={`${styles.row} ${styles.line}`}>
+            <Checkbox
+              aria-label={`Chọn ${line.name}`}
+              checked={!line.error && line.selected}
+              disabled={Boolean(line.error)}
+              onChange={(event) => setSelected([line], event.target.checked)}
+            />
+            <div className={styles.product}>
               <div className={styles.thumb}>{line.imageUrl ? <img src={line.imageUrl} alt="" /> : null}</div>
-              <div className={styles.lineInfo}>
-                {line.slug ? <Link href={productPath(line.slug)}>{line.name}</Link> : <span>{line.name}</span>}
-                {line.variationName ? <div className={styles.muted}>{line.variationName}</div> : null}
-                <div className={styles.price}>{formatPrice(line.unitPrice)}</div>
+              <div className={styles.info}>
+                {line.slug ? (
+                  <Link className={styles.name} href={productPath(line.slug)}>
+                    {line.name}
+                  </Link>
+                ) : (
+                  <span className={styles.name}>{line.name}</span>
+                )}
+                {line.options.length ? (
+                  <label className={styles.variation}>
+                    Phân loại hàng:
+                    <Select
+                      size="small"
+                      popupMatchSelectWidth={false}
+                      value={line.variationId}
+                      options={line.options.map((option) => ({
+                        value: option.id,
+                        label: option.inStock ? option.name : `${option.name} (hết hàng)`,
+                        disabled: !option.inStock,
+                      }))}
+                      onChange={(value) => value && changeVariation(line, value)}
+                    />
+                  </label>
+                ) : null}
                 {line.error && !stale ? <div className={styles.error}>{line.error}</div> : null}
-                <div className={styles.controls}>
-                  <InputNumber
-                    aria-label={`Số lượng ${line.name}`}
-                    min={1}
-                    max={MAX_QUANTITY}
-                    precision={0}
-                    value={line.quantity}
-                    onChange={(value) => value && setQuantity(line, value)}
-                  />
-                  <Button
-                    aria-label={`Xóa ${line.name}`}
-                    icon={<DeleteOutlined />}
-                    type="text"
-                    onClick={() => removeFromCart(line)}
-                  />
-                </div>
               </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section className={`card ${styles.panel}`}>
-        <h2 className={styles.title}>Thông tin nhận hàng</h2>
-        <Form<CheckoutForm>
-          layout="vertical"
-          requiredMark={false}
-          initialValues={{ paymentMethod: 'cod', customerName: customer?.name, phone: customer?.phone }}
-          onFinish={handleSubmit}
-        >
-          <Form.Item
-            label="Họ và tên"
-            name="customerName"
-            rules={[{ required: true, whitespace: true, message: 'Nhập họ tên' }]}
+            </div>
+            <span className={styles.unit}>{formatPrice(line.unitPrice)}</span>
+            <div className={styles.quantity}>
+              <Button
+                aria-label={`Giảm số lượng ${line.name}`}
+                icon={<MinusOutlined />}
+                disabled={line.quantity <= 1}
+                onClick={() => setQuantity(line, line.quantity - 1)}
+              />
+              <InputNumber
+                aria-label={`Số lượng ${line.name}`}
+                controls={false}
+                min={1}
+                max={MAX_QUANTITY}
+                precision={0}
+                value={line.quantity}
+                onChange={(value) => value && setQuantity(line, value)}
+              />
+              <Button
+                aria-label={`Tăng số lượng ${line.name}`}
+                icon={<PlusOutlined />}
+                disabled={line.quantity >= MAX_QUANTITY}
+                onClick={() => setQuantity(line, line.quantity + 1)}
+              />
+            </div>
+            <span className={styles.amount}>{formatPrice((line.unitPrice ?? 0) * line.quantity)}</span>
+            <div className={styles.actions}>
+              <Button
+                aria-label={`Xóa ${line.name}`}
+                icon={<DeleteOutlined />}
+                type="text"
+                onClick={() => removeFromCart([line])}
+              >
+                Xóa
+              </Button>
+              {line.slug ? (
+                <Link className={styles.similar} href={`${productPath(line.slug)}#tuong-tu`}>
+                  Sản phẩm tương tự
+                </Link>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div className={`card ${styles.bar}`}>
+        {error ? (
+          <Alert type="error" showIcon title={error} action={<Button onClick={refresh}>Thử lại</Button>} />
+        ) : null}
+        <div className={styles.voucher}>
+          <VoucherPicker subtotal={subtotal} discount={discount} error={applied?.voucherError} />
+        </div>
+        <div className={styles.barRow}>
+          <label className={styles.selectAll}>
+            {selectAll} Chọn tất cả ({buyable.length})
+          </label>
+          <Popconfirm
+            cancelText="Không"
+            okText="Xóa"
+            title={`Xóa ${ticked.length} sản phẩm đã chọn?`}
+            disabled={!ticked.length}
+            onConfirm={() => removeFromCart(cart.filter((item) => ticked.some((other) => isSameItem(item, other))))}
           >
-            <Input autoComplete="name" maxLength={100} />
-          </Form.Item>
-          <Form.Item
-            label="Số điện thoại"
-            name="phone"
-            rules={[
-              { required: true, message: 'Nhập số điện thoại' },
-              { pattern: /^\s*(\+?84|0)(?:[\s.-]?\d){9}\s*$/, message: 'Số điện thoại không hợp lệ' },
-            ]}
-          >
-            <Input autoComplete="tel" inputMode="tel" maxLength={20} />
-          </Form.Item>
-          <Form.Item
-            label="Địa chỉ nhận hàng"
-            name="address"
-            rules={[{ required: true, min: 10, whitespace: true, message: 'Nhập địa chỉ đầy đủ' }]}
-          >
-            <Input.TextArea autoComplete="street-address" autoSize={{ minRows: 2 }} maxLength={300} />
-          </Form.Item>
-          <Form.Item label="Ghi chú" name="note">
-            <Input.TextArea autoSize={{ minRows: 1 }} maxLength={500} />
-          </Form.Item>
-          <Form.Item label="Thanh toán" name="paymentMethod">
-            <Radio.Group vertical options={Object.entries(paymentLabels).map(([value, label]) => ({ value, label }))} />
-          </Form.Item>
-          <Form.Item noStyle shouldUpdate>
-            {({ getFieldValue }) =>
-              getFieldValue('paymentMethod') === 'bank_transfer' ? (
-                <p className={styles.muted}>Shop sẽ gửi thông tin chuyển khoản khi gọi xác nhận đơn.</p>
-              ) : null
-            }
-          </Form.Item>
-          <dl className={styles.summary}>
-            <dt>Tạm tính</dt>
-            <dd>{formatPrice(quote.subtotal)}</dd>
-            <dt>Phí giao hàng</dt>
-            <dd>{formatShippingFee(quote.shippingFee, formatPrice)}</dd>
-            <dt className={styles.total}>Tổng cộng</dt>
-            <dd className={styles.total}>{formatPrice(quote.total)}</dd>
-          </dl>
-          {submitError || quoteState.error ? (
-            <Alert className={styles.alert} type="error" showIcon title={submitError ?? quoteState.error} />
-          ) : null}
+            <Button type="text" disabled={!ticked.length}>
+              Xóa
+            </Button>
+          </Popconfirm>
           <Button
-            block
-            htmlType="submit"
-            type="primary"
-            size="large"
-            disabled={hasInvalidLine || Boolean(quoteState.error)}
-            loading={submitting || stale}
+            type="text"
+            className={styles.favorite}
+            disabled={!ticked.length}
+            onClick={() => {
+              addFavorites(ticked);
+              removeFromCart(ticked);
+            }}
           >
-            Đặt hàng
+            Lưu vào mục Đã thích
           </Button>
-        </Form>
-      </section>
+          <Link href="/da-thich">Xem mục Đã thích</Link>
+          {invalid.length ? (
+            <Button type="text" onClick={() => removeFromCart(invalid)}>
+              Bỏ sản phẩm không mua được
+            </Button>
+          ) : null}
+          <div className={styles.checkout}>
+            <span>
+              Tổng cộng ({chosen.length} sản phẩm):{' '}
+              <strong className={styles.total}>{formatPrice(subtotal - discount)}</strong>
+            </span>
+            <Button
+              type="primary"
+              size="large"
+              className={styles.buy}
+              disabled={!chosen.length || stale || Boolean(error)}
+              onClick={() => router.push('/thanh-toan')}
+            >
+              Mua hàng
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -6,6 +6,8 @@ export type AdminRouteKey =
   | 'inventory'
   | 'flash-sales'
   | 'banners'
+  | 'customers'
+  | 'vouchers'
   | 'returns'
   | 'reports'
   | 'profit-calculator'
@@ -32,6 +34,14 @@ export function readAdminRoute(pathname = window.location.pathname): AdminRouteK
 
   if (pathname.startsWith('/flash-sales')) {
     return 'flash-sales';
+  }
+
+  if (pathname.startsWith('/vouchers')) {
+    return 'vouchers';
+  }
+
+  if (pathname.startsWith('/customers')) {
+    return 'customers';
   }
 
   if (pathname.startsWith('/banners')) {
@@ -73,6 +83,8 @@ const PAGE_TITLES: Record<AdminRouteKey, string> = {
   inventory: 'Quản lý kho',
   'flash-sales': 'Flash Sale',
   banners: 'Banner quảng cáo',
+  customers: 'Khách hàng',
+  vouchers: 'Voucher',
   returns: 'Khách trả hàng',
   reports: 'Báo cáo',
   'profit-calculator': 'Tính lỗ lãi Sàn',

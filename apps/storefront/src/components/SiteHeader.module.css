@@ -19,8 +19,18 @@
   gap: 24px;
 }
 
-.topBar a:hover {
+.topBar a:hover,
+.account:hover {
   color: var(--pink);
+}
+
+.account {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
 }
 
 .header {

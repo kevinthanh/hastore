@@ -35,8 +35,8 @@ export function ProductOverview({ product }: { product: ProductDetail }) {
   // Sản phẩm có biến thể thì phải chọn một biến thể mới mua được.
   const canBuy = offer.inStock && (!variations.length || Boolean(variationId));
 
-  function addSelected() {
-    addToCart({ productId: product.id, variationId: variationId ?? null, quantity });
+  function addSelected(selected?: boolean) {
+    addToCart({ productId: product.id, variationId: variationId ?? null, quantity, selected });
   }
 
   return (
@@ -117,7 +117,8 @@ export function ProductOverview({ product }: { product: ProductDetail }) {
             size="large"
             type="primary"
             onClick={() => {
-              addSelected();
+              // Mua ngay thì món này được tick sẵn trong giỏ.
+              addSelected(true);
               router.push('/gio-hang');
             }}
           >

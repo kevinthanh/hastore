@@ -2,6 +2,7 @@ import type { PrismaDb } from '../../database/prisma.js';
 import { FlashSalesService } from '../flash-sales/flash-sales.service.js';
 import { OrderOperationError, OrdersService } from '../orders/orders.service.js';
 import { formatVariationName, getEffectivePrice, moneyToNumber } from '../products/product-pricing.js';
+import { VouchersService } from '../vouchers/vouchers.service.js';
 
 const MAX_CART_LINES = 30;
 const MAX_QUANTITY = 99;
@@ -20,6 +21,7 @@ export type CheckoutInput = {
   /** Tổng tiền khách đã thấy. Giá đổi giữa chừng thì từ chối để khách xem lại. */
   expectedTotal: number;
   customerId: string | null;
+  voucherCode: string;
 };
 
 /** Đưa số điện thoại Việt Nam về dạng 0xxxxxxxxx. Trả về null nếu không hợp lệ. */
@@ -32,6 +34,7 @@ export function normalizeVietnamPhone(value: string) {
 export class CheckoutService {
   private readonly orders: OrdersService;
   private readonly flashSales: FlashSalesService;
+  private readonly vouchers: VouchersService;
   // Đơn web được tạo lần lượt để hai khách không cùng lấy một suất Flash Sale.
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -41,9 +44,10 @@ export class CheckoutService {
   ) {
     this.orders = new OrdersService(prisma);
     this.flashSales = new FlashSalesService(prisma);
+    this.vouchers = new VouchersService(prisma);
   }
 
-  async quote(input: CartLineInput[], phone?: string) {
+  async quote(input: CartLineInput[], phone?: string, voucherCode?: string) {
     const items = mergeLines(input);
     const products = await this.prisma.product.findMany({
       where: { id: { in: items.map((item) => item.productId) }, status: 'publish' },
@@ -81,8 +85,17 @@ export class CheckoutService {
         slug: product.slug,
         name: product.name,
         variationName: variation ? formatVariationName(variation.attributes) : null,
+        options: needsVariation
+          ? product.variations.map((option) => ({
+              id: option.id,
+              name: formatVariationName(option.attributes),
+              inStock: option.stockStatus !== 'outofstock' && (!option.manageStock || (option.stockQuantity ?? 0) > 0),
+            }))
+          : [],
         imageUrl: variation?.imageUrl ?? product.imageUrl,
         unitPrice,
+        // Giá niêm yết, để trang thanh toán hiện phần khách được giảm.
+        regularPrice: Math.max(moneyToNumber(source.regularPrice) ?? 0, unitPrice ?? 0),
         lineTotal: (unitPrice ?? 0) * item.quantity,
         error,
       };
@@ -90,12 +103,18 @@ export class CheckoutService {
 
     const subtotal = lines.reduce((total, line) => total + (line.error ? 0 : line.lineTotal), 0);
 
+    const applied = voucherCode ? await this.vouchers.apply(voucherCode, subtotal, phone) : null;
+    const discount = applied?.discount ?? 0;
+
     return {
       items: lines,
       subtotal,
+      discount,
+      voucherCode: applied?.voucher?.code ?? null,
+      voucherError: applied?.error ?? null,
       // null: cửa hàng chưa cấu hình phí, sẽ báo khi xác nhận đơn.
       shippingFee: this.shippingFee,
-      total: subtotal + (this.shippingFee ?? 0),
+      total: subtotal - discount + (this.shippingFee ?? 0),
     };
   }
 
@@ -131,11 +150,15 @@ export class CheckoutService {
       throw new OrderOperationError('Hình thức thanh toán không hợp lệ.', 400);
     }
 
-    const quote = await this.quote(input.items, phone);
+    const quote = await this.quote(input.items, phone, input.voucherCode);
     const invalid = quote.items.find((line) => line.error);
 
     if (invalid) {
       throw new OrderOperationError(`${invalid.name}: ${invalid.error}`, 409);
+    }
+
+    if (quote.voucherError) {
+      throw new OrderOperationError(quote.voucherError, 409);
     }
 
     if (quote.total !== input.expectedTotal) {
@@ -156,14 +179,18 @@ export class CheckoutService {
         customerNote: note || null,
         paymentMethod: input.paymentMethod,
         shippingFee: this.shippingFee ?? 0,
+        discount: quote.discount,
         channel: 'web',
         deliveryMethod: 'carrier',
       },
       { userName: WEB_ACTOR_NAME },
     );
 
-    if (input.customerId) {
-      await this.prisma.order.updateMany({ where: { id: order.id }, data: { customerId: input.customerId } });
+    if (input.customerId || quote.voucherCode) {
+      await this.prisma.order.updateMany({
+        where: { id: order.id },
+        data: { customerId: input.customerId, voucherCode: quote.voucherCode },
+      });
     }
 
     return order;
@@ -242,8 +269,10 @@ function unavailableLine() {
     slug: null,
     name: 'Sản phẩm không còn bán',
     variationName: null,
+    options: [],
     imageUrl: null,
     unitPrice: null,
+    regularPrice: 0,
     lineTotal: 0,
     error: 'Bạn hãy xóa sản phẩm này khỏi giỏ.',
   };

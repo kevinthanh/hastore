@@ -4,10 +4,9 @@ import { redirect } from 'next/navigation';
 import { getCustomer, getCustomerOrders } from '@/lib/customer';
 import { formatPrice } from '@/lib/format';
 import { statusLabels } from '@/lib/orderLabels';
-import { LogoutButton } from './LogoutButton';
 import styles from './page.module.css';
 
-export const metadata: Metadata = { title: 'Tài khoản' };
+export const metadata: Metadata = { title: 'Đơn hàng của tôi' };
 
 export default async function AccountPage() {
   const customer = await getCustomer();
@@ -18,15 +17,8 @@ export default async function AccountPage() {
 
   return (
     <div className={styles.page}>
-      <section className={`card ${styles.profile}`}>
-        <div>
-          <h1 className={styles.title}>{customer.name}</h1>
-          <div className={styles.muted}>{customer.phone}</div>
-        </div>
-        <LogoutButton />
-      </section>
       <section className={`card ${styles.orders}`}>
-        <h2 className={styles.title}>Đơn hàng của tôi</h2>
+        <h1 className={styles.title}>Đơn hàng của tôi</h1>
         {orders.length ? (
           <ul className={styles.list}>
             {orders.map((order) => (

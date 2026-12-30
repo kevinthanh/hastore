@@ -2,7 +2,13 @@
 
 import { useSyncExternalStore } from 'react';
 
-export type CartItem = { productId: string; variationId: string | null; quantity: number };
+export type CartItem = {
+  productId: string;
+  variationId: string | null;
+  quantity: number;
+  /** Đã tick để thanh toán. */
+  selected?: boolean;
+};
 
 const STORAGE_KEY = 'hastore-cart';
 const CHANGE_EVENT = 'hastore-cart-change';
@@ -62,7 +68,17 @@ export function addToCart(item: CartItem) {
     return;
   }
 
-  setQuantity(item, current.quantity + item.quantity);
+  writeCart(
+    items.map((candidate) =>
+      candidate === current
+        ? {
+            ...current,
+            quantity: Math.min(current.quantity + item.quantity, MAX_QUANTITY),
+            selected: item.selected || current.selected,
+          }
+        : candidate,
+    ),
+  );
 }
 
 export function setQuantity(item: CartItem, quantity: number) {
@@ -72,10 +88,38 @@ export function setQuantity(item: CartItem, quantity: number) {
   );
 }
 
-export function removeFromCart(item: CartItem) {
-  writeCart(readCart().filter((candidate) => !isSameItem(candidate, item)));
+export function removeFromCart(items: CartItem[]) {
+  writeCart(readCart().filter((candidate) => !items.some((item) => isSameItem(candidate, item))));
 }
 
-export function clearCart() {
-  writeCart([]);
+export function setSelected(items: CartItem[], selected: boolean) {
+  writeCart(
+    readCart().map((candidate) =>
+      items.some((item) => isSameItem(candidate, item)) ? { ...candidate, selected } : candidate,
+    ),
+  );
+}
+
+/** Đổi phân loại. Phân loại mới đã có trong giỏ thì gộp số lượng vào dòng đó. */
+export function changeVariation(item: CartItem, variationId: string) {
+  const items = readCart();
+  const target = { ...item, variationId };
+  const existing = items.find((candidate) => isSameItem(candidate, target));
+
+  if (!existing) {
+    writeCart(items.map((candidate) => (isSameItem(candidate, item) ? { ...candidate, variationId } : candidate)));
+    return;
+  }
+
+  if (isSameItem(existing, item)) return;
+
+  writeCart(
+    items
+      .filter((candidate) => !isSameItem(candidate, item))
+      .map((candidate) =>
+        candidate === existing
+          ? { ...candidate, quantity: Math.min(candidate.quantity + item.quantity, MAX_QUANTITY) }
+          : candidate,
+      ),
+  );
 }

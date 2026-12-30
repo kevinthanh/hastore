@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { SignJWT, jwtVerify } from 'jose';
 import type { AppConfig } from '../../config/env.js';
+import type { PrismaDb } from '../../database/prisma.js';
 
 const COOKIE_NAME = 'hs_customer';
 const REMEMBER_SECONDS = 30 * 24 * 60 * 60;
@@ -12,13 +13,13 @@ const getSecret = (config: AppConfig) => new TextEncoder().encode(`${config.jwtS
 export async function startCustomerSession(
   config: AppConfig,
   reply: FastifyReply,
-  customerId: string,
+  customer: { id: string; passwordHash: string },
   remember: boolean,
 ) {
   const maxAge = remember ? REMEMBER_SECONDS : SESSION_SECONDS;
-  const token = await new SignJWT()
+  const token = await new SignJWT({ v: passwordVersion(customer.passwordHash) })
     .setProtectedHeader({ alg: 'HS256' })
-    .setSubject(customerId)
+    .setSubject(customer.id)
     .setIssuedAt()
     .setExpirationTime(`${maxAge}s`)
     .sign(getSecret(config));
@@ -31,7 +32,11 @@ export function endCustomerSession(reply: FastifyReply) {
   setCookie(reply, '', 0);
 }
 
-export async function readCustomerId(config: AppConfig, request: FastifyRequest): Promise<string | null> {
+export async function readCustomerId(
+  config: AppConfig,
+  prisma: PrismaDb,
+  request: FastifyRequest,
+): Promise<string | null> {
   const token = request.headers.cookie
     ?.split(';')
     .map((part) => part.trim())
@@ -42,11 +47,21 @@ export async function readCustomerId(config: AppConfig, request: FastifyRequest)
 
   try {
     const { payload } = await jwtVerify(token, getSecret(config));
-    return payload.sub ?? null;
+    if (!payload.sub) return null;
+
+    // Đổi mật khẩu thì mọi phiên đăng nhập cũ hết hiệu lực.
+    const customer = await prisma.customer.findUnique({
+      where: { id: payload.sub },
+      select: { passwordHash: true },
+    });
+    return customer && payload.v === passwordVersion(customer.passwordHash) ? payload.sub : null;
   } catch {
     return null;
   }
 }
+
+// Đuôi chuỗi băm đổi mỗi lần đặt mật khẩu, và không suy ngược ra mật khẩu được.
+const passwordVersion = (passwordHash: string) => passwordHash.slice(-12);
 
 function setCookie(reply: FastifyReply, value: string, maxAge: number | null) {
   const attributes = [`${COOKIE_NAME}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax'];

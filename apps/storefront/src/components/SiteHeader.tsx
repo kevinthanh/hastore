@@ -1,13 +1,23 @@
-import { FileSearchOutlined, GiftOutlined, PhoneOutlined, ShoppingCartOutlined, UserOutlined } from './icons';
+import {
+  DownOutlined,
+  FileSearchOutlined,
+  HeartOutlined,
+  GiftOutlined,
+  PhoneOutlined,
+  ShoppingCartOutlined,
+  UserOutlined,
+} from './icons';
 import Link from 'next/link';
 import { site } from '@/config/site';
+import type { Customer } from '@/lib/customer';
+import { AccountMenu } from './AccountMenu';
 import { CartBadge } from './CartBadge';
 import { HeaderSwitch } from './HeaderSwitch';
 import { Logo } from './Logo';
 import { SearchBox } from './SearchBox';
 import styles from './SiteHeader.module.css';
 
-export function SiteHeader({ customerName }: { customerName?: string }) {
+export function SiteHeader({ customer }: { customer?: Customer }) {
   return (
     <HeaderSwitch>
       <div className={styles.topBar}>
@@ -23,10 +33,13 @@ export function SiteHeader({ customerName }: { customerName?: string }) {
             <Link href="/tra-cuu-don-hang">
               <FileSearchOutlined /> Tra cứu đơn hàng
             </Link>
-            {customerName ? (
-              <Link href="/tai-khoan">
-                <UserOutlined /> {customerName}
-              </Link>
+            <Link href="/da-thich">
+              <HeartOutlined /> Đã thích
+            </Link>
+            {customer ? (
+              <AccountMenu customer={customer} className={styles.account}>
+                <UserOutlined /> {customer.name} <DownOutlined />
+              </AccountMenu>
             ) : (
               <>
                 <Link href="/dang-ky">Đăng ký</Link>
