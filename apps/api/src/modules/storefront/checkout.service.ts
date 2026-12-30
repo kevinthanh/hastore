@@ -1,4 +1,5 @@
 import type { PrismaDb } from '../../database/prisma.js';
+import { FlashSalesService } from '../flash-sales/flash-sales.service.js';
 import { OrderOperationError, OrdersService } from '../orders/orders.service.js';
 import { formatVariationName, getEffectivePrice, moneyToNumber } from '../products/product-pricing.js';
 
@@ -29,21 +30,26 @@ export function normalizeVietnamPhone(value: string) {
 /** Giỏ hàng, đặt hàng và tra cứu đơn cho khách không đăng nhập. Giá luôn do server tính. */
 export class CheckoutService {
   private readonly orders: OrdersService;
+  private readonly flashSales: FlashSalesService;
+  // Đơn web được tạo lần lượt để hai khách không cùng lấy một suất Flash Sale.
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly prisma: PrismaDb,
     private readonly shippingFee: number | null,
   ) {
     this.orders = new OrdersService(prisma);
+    this.flashSales = new FlashSalesService(prisma);
   }
 
-  async quote(input: CartLineInput[]) {
+  async quote(input: CartLineInput[], phone?: string) {
     const items = mergeLines(input);
     const products = await this.prisma.product.findMany({
       where: { id: { in: items.map((item) => item.productId) }, status: 'publish' },
       include: { variations: { where: { status: 'publish' } } },
     });
     const now = new Date();
+    const flashLimits = await this.flashSales.getRunningLimits(phone);
 
     const lines = items.map((item) => {
       const product = products.find((candidate) => candidate.id === item.productId);
@@ -63,6 +69,11 @@ export class CheckoutService {
       } else if (source.manageStock && item.quantity > (source.stockQuantity ?? 0)) {
         error = 'Không đủ hàng, bạn hãy giảm số lượng.';
       }
+
+      const flash = flashLimits.find(
+        (limit) => limit.productId === item.productId && limit.variationId === item.variationId,
+      );
+      error ??= flash ? readFlashSaleError(flash, item.quantity) : null;
 
       return {
         ...item,
@@ -87,7 +98,13 @@ export class CheckoutService {
     };
   }
 
-  async createOrder(input: CheckoutInput) {
+  createOrder(input: CheckoutInput) {
+    const order = this.queue.then(() => this.placeOrder(input));
+    this.queue = order.catch(() => undefined);
+    return order;
+  }
+
+  private async placeOrder(input: CheckoutInput) {
     const customerName = input.customerName.trim();
     const phone = normalizeVietnamPhone(input.phone);
     const address = input.address.trim();
@@ -113,7 +130,7 @@ export class CheckoutService {
       throw new OrderOperationError('Hình thức thanh toán không hợp lệ.', 400);
     }
 
-    const quote = await this.quote(input.items);
+    const quote = await this.quote(input.items, phone);
     const invalid = quote.items.find((line) => line.error);
 
     if (invalid) {
@@ -174,6 +191,22 @@ export class CheckoutService {
       })),
     };
   }
+}
+
+function readFlashSaleError(
+  limit: { remaining: number | null; purchaseLimit: number | null; bought: number },
+  quantity: number,
+) {
+  if (limit.remaining === 0) return 'Đã hết suất Flash Sale.';
+  if (limit.remaining !== null && quantity > limit.remaining) return `Flash Sale chỉ còn ${limit.remaining} suất.`;
+
+  if (limit.purchaseLimit !== null && limit.bought + quantity > limit.purchaseLimit) {
+    return limit.bought
+      ? `Số điện thoại này đã mua ${limit.bought}/${limit.purchaseLimit} suất Flash Sale.`
+      : `Flash Sale: mỗi khách mua tối đa ${limit.purchaseLimit}.`;
+  }
+
+  return null;
 }
 
 function mergeLines(items: CartLineInput[]) {

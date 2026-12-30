@@ -1,10 +1,10 @@
 import { BannerSlider } from '@/components/BannerSlider';
 import { CategoryList } from '@/components/CategoryList';
-import { Countdown } from '@/components/Countdown';
+import { FlashSaleSection } from '@/components/FlashSaleSection';
 import { FloatingBanner } from '@/components/FloatingBanner';
 import { ProductSection } from '@/components/ProductSection';
 import { site } from '@/config/site';
-import { getActiveFlashSales, getBanners, getCategories, getProducts, type Banner, type FlashSale } from '@/lib/api';
+import { getActiveFlashSales, getBanners, getCategories, getProducts, type Banner } from '@/lib/api';
 import { categoryPath } from '@/lib/paths';
 import styles from './page.module.css';
 
@@ -49,12 +49,7 @@ export default async function HomePage() {
         )}
         <BannerSlider banners={bannersAt('home_middle')} shape="wide" />
         {flashSales.map((flashSale) => (
-          <ProductSection
-            key={flashSale.id}
-            title={flashSale.name}
-            products={toFlashSaleCards(flashSale)}
-            extra={<Countdown endsAt={flashSale.endsAt} />}
-          />
+          <FlashSaleSection key={flashSale.id} flashSale={flashSale} />
         ))}
         <ProductSection title="Đang giảm giá" products={onSale} href="/uu-dai" />
         <ProductSection title="Bán chạy" products={bestsellers} href="/tim-kiem?sort=bestselling" />
@@ -76,16 +71,4 @@ export default async function HomePage() {
 async function readSection(params: Record<string, string>) {
   const result = await getProducts(new URLSearchParams({ limit: String(SECTION_SIZE), ...params }));
   return result?.items ?? [];
-}
-
-function toFlashSaleCards(flashSale: FlashSale) {
-  return flashSale.items.map((item) => ({
-    id: item.id,
-    slug: item.productSlug,
-    name: item.variationName ? `${item.productName} (${item.variationName})` : item.productName,
-    imageUrl: item.imageUrl,
-    price: Number(item.flashSalePrice),
-    originalPrice: item.regularPrice === null ? null : Number(item.regularPrice),
-    inStock: !item.isSoldOut,
-  }));
 }

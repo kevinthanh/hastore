@@ -18,6 +18,10 @@
   scroll-snap-align: start;
 }
 
+.six .item {
+  flex-basis: 16.666%;
+}
+
 .carousel .previous,
 .carousel .next {
   position: absolute;
@@ -35,14 +39,16 @@
 }
 
 @media (max-width: 1023px) {
-  .item {
+  .item,
+  .six .item {
     flex-basis: 33.333%;
   }
 }
 
 @media (max-width: 767px) {
-  .item {
-    flex-basis: 42%;
+  .item,
+  .six .item {
+    flex-basis: 36%;
   }
 
   .carousel .previous,

@@ -4,6 +4,7 @@
 export {
   AppstoreOutlined,
   CloseOutlined,
+  ClockCircleFilled,
   DeleteOutlined,
   FileSearchOutlined,
   FilterOutlined,

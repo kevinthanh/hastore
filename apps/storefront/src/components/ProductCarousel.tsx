@@ -1,18 +1,21 @@
 'use client';
 
 import { Button } from 'antd';
-import { useRef } from 'react';
+import { Children, useRef, type ReactNode } from 'react';
 import { LeftOutlined, RightOutlined } from './icons';
-import { ProductCard, type ProductCardData } from './ProductCard';
 import styles from './ProductCarousel.module.css';
 
-// Số thẻ vừa một hàng trên máy tính, ít hơn thì không cần nút cuộn.
-const VISIBLE_COUNT = 5;
+type Props = {
+  children: ReactNode;
+  /** Số thẻ vừa một hàng trên máy tính. */
+  perRow?: 5 | 6;
+};
 
-export function ProductCarousel({ products }: { products: (ProductCardData & { id: string })[] }) {
+export function ProductCarousel({ children, perRow = 5 }: Props) {
   const trackRef = useRef<HTMLUListElement>(null);
-
-  const scrollable = products.length > VISIBLE_COUNT;
+  const items = Children.toArray(children);
+  // Ít hơn một hàng thì không cần nút cuộn.
+  const scrollable = items.length > perRow;
 
   function scroll(direction: 1 | -1) {
     const track = trackRef.current;
@@ -30,10 +33,10 @@ export function ProductCarousel({ products }: { products: (ProductCardData & { i
           shape="circle"
         />
       ) : null}
-      <ul ref={trackRef} className={styles.track}>
-        {products.map((product) => (
-          <li key={product.id} className={styles.item}>
-            <ProductCard product={product} />
+      <ul ref={trackRef} className={`${styles.track} ${perRow === 6 ? styles.six : ''}`}>
+        {items.map((item, index) => (
+          <li key={index} className={styles.item}>
+            {item}
           </li>
         ))}
       </ul>

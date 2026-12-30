@@ -180,6 +180,30 @@ export class FlashSalesService {
     };
   }
 
+  /** Suất còn lại và giới hạn mua của các sản phẩm đang Flash Sale. Có phone thì đếm cả số khách đó đã mua. */
+  async getRunningLimits(phone?: string) {
+    const now = new Date();
+    const campaigns = await this.prisma.flashSaleCampaign.findMany({
+      where: { status: { in: OPEN_CAMPAIGN_STATUSES }, startsAt: { lte: now }, endsAt: { gt: now } },
+      include: { items: { where: { applyStatus: APPLY_STATUSES.applied } } },
+    });
+    const sold = await this.readSoldQuantityByCampaignItem(campaigns);
+    const bought = phone ? await this.readSoldQuantityByCampaignItem(campaigns, phone) : null;
+
+    return campaigns.flatMap((campaign) =>
+      campaign.items.map((item) => ({
+        productId: item.productId,
+        variationId: item.variationId,
+        remaining:
+          item.campaignStockQuantity === null
+            ? null
+            : Math.max(item.campaignStockQuantity - (sold.get(item.id) ?? 0), 0),
+        purchaseLimit: item.purchaseLimit,
+        bought: bought?.get(item.id) ?? 0,
+      })),
+    );
+  }
+
   async createCampaign(input: CreateFlashSaleCampaignInput) {
     this.validateCampaignInput(input);
     const preparedItems = await this.prepareItems(input.items);
@@ -331,7 +355,7 @@ export class FlashSalesService {
     }
   }
 
-  private async readSoldQuantityByCampaignItem(campaigns: CampaignWithItems[]) {
+  private async readSoldQuantityByCampaignItem(campaigns: CampaignWithItems[], customerPhone?: string) {
     const soldQuantityByItemId = new Map<string, number>();
 
     for (const campaign of campaigns) {
@@ -344,6 +368,7 @@ export class FlashSalesService {
         where: {
           productId: { in: productIds },
           order: {
+            customerPhone,
             status: { in: FLASH_SALE_QUOTA_ORDER_STATUSES },
             createdAt: {
               gte: campaign.startsAt,

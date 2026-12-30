@@ -53,6 +53,8 @@ export type FlashSale = {
     imageUrl: string | null;
     regularPrice: string | null;
     flashSalePrice: string;
+    campaignStockQuantity: number | null;
+    soldQuantity: number;
     isSoldOut: boolean;
   }[];
 };
