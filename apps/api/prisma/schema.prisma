@@ -389,3 +389,10 @@ model Voucher {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 }
+
+// Cài đặt của cửa hàng, sửa ở trang quản trị.
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

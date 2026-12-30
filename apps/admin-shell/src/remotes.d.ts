@@ -30,6 +30,7 @@ declare module 'mfe_orders/OrdersApp' {
       | 'banners'
       | 'customers'
       | 'vouchers'
+      | 'settings'
       | 'returns'
       | 'reports'
       | 'profit-calculator'

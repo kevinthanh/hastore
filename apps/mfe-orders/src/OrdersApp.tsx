@@ -47,6 +47,7 @@ import { ProductsView } from './ProductsView';
 import { BannersView } from './BannersView';
 import { CustomersView } from './CustomersView';
 import { VouchersView } from './VouchersView';
+import { SettingsView } from './SettingsView';
 import { FlashSalesView } from './FlashSalesView';
 import { InventoryView } from './InventoryView';
 import { ReportsView } from './ReportsView';
@@ -400,6 +401,10 @@ function OrdersAppContent({
 
   if (appRoute.name === 'flash-sales') {
     return <FlashSalesView accessToken={accessToken} onAuthExpired={onAuthExpired} />;
+  }
+
+  if (appRoute.name === 'settings') {
+    return <SettingsView accessToken={accessToken} onAuthExpired={onAuthExpired} />;
   }
 
   if (appRoute.name === 'vouchers') {

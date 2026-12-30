@@ -2,6 +2,7 @@ import type { PrismaDb } from '../../database/prisma.js';
 import { FlashSalesService } from '../flash-sales/flash-sales.service.js';
 import { OrderOperationError, OrdersService } from '../orders/orders.service.js';
 import { formatVariationName, getEffectivePrice, moneyToNumber } from '../products/product-pricing.js';
+import { readShippingFee } from '../settings/shipping-fee.js';
 import { VouchersService } from '../vouchers/vouchers.service.js';
 
 const MAX_CART_LINES = 30;
@@ -40,7 +41,7 @@ export class CheckoutService {
 
   constructor(
     private readonly prisma: PrismaDb,
-    private readonly shippingFee: number | null,
+    private readonly defaultShippingFee: number | null,
   ) {
     this.orders = new OrdersService(prisma);
     this.flashSales = new FlashSalesService(prisma);
@@ -105,6 +106,7 @@ export class CheckoutService {
 
     const applied = voucherCode ? await this.vouchers.apply(voucherCode, subtotal, phone) : null;
     const discount = applied?.discount ?? 0;
+    const shippingFee = await readShippingFee(this.prisma, this.defaultShippingFee);
 
     return {
       items: lines,
@@ -113,8 +115,8 @@ export class CheckoutService {
       voucherCode: applied?.voucher?.code ?? null,
       voucherError: applied?.error ?? null,
       // null: cửa hàng chưa cấu hình phí, sẽ báo khi xác nhận đơn.
-      shippingFee: this.shippingFee,
-      total: subtotal - discount + (this.shippingFee ?? 0),
+      shippingFee,
+      total: subtotal - discount + (shippingFee ?? 0),
     };
   }
 
@@ -178,7 +180,7 @@ export class CheckoutService {
         shippingAddress: address,
         customerNote: note || null,
         paymentMethod: input.paymentMethod,
-        shippingFee: this.shippingFee ?? 0,
+        shippingFee: quote.shippingFee ?? 0,
         discount: quote.discount,
         channel: 'web',
         deliveryMethod: 'carrier',

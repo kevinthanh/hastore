@@ -52,7 +52,7 @@ const navItems: MenuProps['items'] = [
   { key: 'reports', icon: <BarChartOutlined />, label: 'Báo cáo' },
   { key: 'profit-calculator', icon: <CalculatorOutlined />, label: 'Tính lỗ lãi Sàn' },
   { key: 'try-on', icon: <ExperimentOutlined />, label: 'Thử sản phẩm AR' },
-  { key: 'settings', icon: <SettingOutlined />, label: 'Cài đặt', disabled: true },
+  { key: 'settings', icon: <SettingOutlined />, label: 'Cài đặt' },
 ];
 
 // Nhóm menu cha và các route con của nó, dùng để tự mở nhóm khi đang ở một trang con.
@@ -105,6 +105,7 @@ export function Sidebar({ collapsed, onCollapse }: SidebarProps) {
       banners: '/banners',
       customers: '/customers',
       vouchers: '/vouchers',
+      settings: '/settings',
       returns: '/returns',
       reports: '/reports',
       'profit-calculator': '/profit-calculator',

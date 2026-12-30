@@ -14,6 +14,7 @@ import { registerReturnRoutes } from './modules/returns/returns.routes.js';
 import { startReturnSheetScheduler } from './modules/returns/returns.scheduler.js';
 import { registerBannerRoutes } from './modules/banners/banners.routes.js';
 import { registerCustomerRoutes } from './modules/customers/customers.routes.js';
+import { registerSettingRoutes } from './modules/settings/settings.routes.js';
 import { registerVoucherRoutes } from './modules/vouchers/vouchers.routes.js';
 import { registerCheckoutRoutes } from './modules/storefront/checkout.routes.js';
 import { registerStorefrontRoutes } from './modules/storefront/storefront.routes.js';
@@ -64,6 +65,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   await registerCheckoutRoutes(app);
   await registerCustomerRoutes(app);
   await registerVoucherRoutes(app);
+  await registerSettingRoutes(app);
   await registerBannerRoutes(app);
   await registerUploadRoutes(app);
 
