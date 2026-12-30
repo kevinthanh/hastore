@@ -19,7 +19,7 @@ export function LoginPage({ error, loading, onForgotPassword, onLogin }: LoginPa
         <div className="login-copy">
           <div className="brand-mark">H</div>
           <Title level={1}>Hastore Admin</Title>
-          <Text>Quản lý đơn hàng, đồng bộ WooCommerce và theo dõi báo cáo bán hàng.</Text>
+          <Text>Quản lý đơn hàng, sản phẩm, tồn kho và theo dõi báo cáo bán hàng.</Text>
         </div>
 
         <Card className="login-card">

@@ -26,7 +26,7 @@ import DeleteOutlined from '@ant-design/icons/es/icons/DeleteOutlined';
 import PlusOutlined from '@ant-design/icons/es/icons/PlusOutlined';
 import ReloadOutlined from '@ant-design/icons/es/icons/ReloadOutlined';
 import ThunderboltOutlined from '@ant-design/icons/es/icons/ThunderboltOutlined';
-import { apiRequest, readRequestError } from './api/client';
+import { apiRequest, readRequestError, resolveAssetUrl } from './api/client';
 import { useApiQuery } from './api/useApiQuery';
 import { formatDate, formatMoney } from './orderFormatters';
 import type { FlashSaleApplyStatus, FlashSaleCampaign, FlashSaleItem, FlashSaleStatus, FlashSalesResponse } from './flashSaleTypes';
@@ -47,8 +47,8 @@ type CampaignFormValues = {
 
 type DraftFlashSaleItem = {
   targetKey: string;
-  wooProductId: number;
-  wooVariationId: number | null;
+  productId: string;
+  variationId: string | null;
   productName: string;
   productImageUrl: string | null;
   variationName: string | null;
@@ -84,7 +84,7 @@ type DraftFlashSaleProductRow = {
   key: string;
   productName: string;
   rowType: 'product';
-  wooProductId: number;
+  productId: string;
 };
 
 type DraftFlashSaleTableRow = DraftFlashSaleProductRow | DraftFlashSaleItemRow;
@@ -98,9 +98,9 @@ const statusMeta: Record<FlashSaleStatus, { label: string; color: string }> = {
 };
 
 const applyStatusMeta: Record<FlashSaleApplyStatus, { label: string; color: string }> = {
-  pending: { label: 'Chưa sync', color: 'default' },
-  applied: { label: 'Đã sync', color: 'green' },
-  failed: { label: 'Lỗi sync', color: 'red' },
+  pending: { label: 'Chưa áp dụng', color: 'default' },
+  applied: { label: 'Đã áp dụng', color: 'green' },
+  failed: { label: 'Lỗi áp dụng', color: 'red' },
   reverted: { label: 'Đã rollback', color: 'blue' },
   rollback_failed: { label: 'Lỗi rollback', color: 'red' },
 };
@@ -226,7 +226,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
         ),
       },
       {
-        title: 'Đồng bộ',
+        title: 'Áp dụng giá',
         key: 'syncSummary',
         width: 180,
         render: (_, campaign) => <SyncSummary campaign={campaign} />,
@@ -256,7 +256,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
                 onClick={() => runCampaignAction(campaign, 'sync')}
                 size="small"
               >
-                Sync
+                Áp dụng lại
               </Button>
             ) : null}
             {['draft', 'scheduled', 'active'].includes(campaign.status) ? (
@@ -279,7 +279,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
         width: 360,
         render: (_, item) => (
           <Flex align="center" className="table-product-cell" gap={10}>
-            {item.imageUrl ? <Image className="detail-product-image" height={44} preview={false} src={item.imageUrl} width={44} /> : <div className="product-thumb-placeholder">SP</div>}
+            {item.imageUrl ? <Image className="detail-product-image" height={44} preview={false} src={resolveAssetUrl(item.imageUrl)} width={44} /> : <div className="product-thumb-placeholder">SP</div>}
             <Flex className="table-text-stack" vertical gap={0}>
               <Text ellipsis={{ tooltip: item.productName }} strong>{item.productName}</Text>
               <Text ellipsis={{ tooltip: item.variationName || item.sku || 'Sản phẩm chính' }} type="secondary">
@@ -318,7 +318,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
         render: (value: number | null) => formatOptionalQuantity(value),
       },
       {
-        title: 'Sync',
+        title: 'Áp dụng',
         dataIndex: 'applyStatus',
         width: 160,
         render: (value: FlashSaleApplyStatus, item) => {
@@ -430,19 +430,19 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
     setDraftItems((items) => items.map((item) => (item.targetKey === targetKey ? { ...item, campaignStockQuantity } : item)));
   }
 
-  function updateDraftProductPurchaseLimit(wooProductId: number, purchaseLimit: number | null) {
-    setDraftItems((items) => items.map((item) => (item.wooProductId === wooProductId ? { ...item, purchaseLimit } : item)));
+  function updateDraftProductPurchaseLimit(productId: string, purchaseLimit: number | null) {
+    setDraftItems((items) => items.map((item) => (item.productId === productId ? { ...item, purchaseLimit } : item)));
   }
 
   function updateDraftItemEnabled(targetKey: string, enabled: boolean) {
     setDraftItems((items) => items.map((item) => (item.targetKey === targetKey ? { ...item, enabled } : item)));
   }
 
-  function removeDraftProduct(wooProductId: number) {
+  function removeDraftProduct(productId: string) {
     setDraftItems((items) => {
-      const removedKeys = new Set(items.filter((item) => item.wooProductId === wooProductId).map((item) => item.targetKey));
+      const removedKeys = new Set(items.filter((item) => item.productId === productId).map((item) => item.targetKey));
       setSelectedDraftTargetKeys((keys) => keys.filter((key) => !removedKeys.has(key)));
-      return items.filter((item) => item.wooProductId !== wooProductId);
+      return items.filter((item) => item.productId !== productId);
     });
   }
 
@@ -560,8 +560,8 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
           startsAt: new Date(values.startsAt).toISOString(),
           endsAt: new Date(values.endsAt).toISOString(),
           items: enabledDraftItems.map((item) => ({
-            wooProductId: item.wooProductId,
-            wooVariationId: item.wooVariationId,
+            productId: item.productId,
+            variationId: item.variationId,
             flashSalePrice: String(item.flashSalePrice),
             campaignStockQuantity: item.campaignStockQuantity,
             purchaseLimit: item.purchaseLimit,
@@ -586,7 +586,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
             <ThunderboltOutlined className="title-icon" />
             Flash Sale Hastore
           </Title>
-          <Text type="secondary">Tạo lịch sale WooCommerce cho sản phẩm trên hastore.vn.</Text>
+          <Text type="secondary">Tạo lịch giảm giá có thời hạn cho sản phẩm. Giá được áp dụng và khôi phục tự động.</Text>
         </div>
         <Button icon={<PlusOutlined />} onClick={openCreateModal} type="primary">
           Tạo Flash Sale
@@ -742,7 +742,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
                 if (isDraftProductRow(row)) {
                   return (
                     <Flex align="center" className="flash-sale-product-cell" gap={10}>
-                      {row.imageUrl ? <Image className="detail-product-image" height={44} preview={false} src={row.imageUrl} width={44} /> : <div className="product-thumb-placeholder">SP</div>}
+                      {row.imageUrl ? <Image className="detail-product-image" height={44} preview={false} src={resolveAssetUrl(row.imageUrl)} width={44} /> : <div className="product-thumb-placeholder">SP</div>}
                       <Flex className="table-text-stack" vertical gap={0}>
                         <Text ellipsis={{ tooltip: row.productName }} strong>{row.productName}</Text>
                         <Text type="secondary">{row.itemCount} phân loại</Text>
@@ -858,7 +858,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
                   <InputNumber<number>
                     className="flash-sale-limit-input"
                     min={1}
-                    onChange={(nextValue) => updateDraftProductPurchaseLimit(row.wooProductId, nextValue ?? null)}
+                    onChange={(nextValue) => updateDraftProductPurchaseLimit(row.productId, nextValue ?? null)}
                     placeholder="Không hạn mức"
                     precision={0}
                     value={purchaseLimit}
@@ -881,7 +881,7 @@ export function FlashSalesView({ accessToken, onAuthExpired }: FlashSalesViewPro
               render: (_, row) => (
                 <Button
                   icon={<DeleteOutlined />}
-                  onClick={() => (isDraftProductRow(row) ? removeDraftProduct(row.wooProductId) : removeDraftItem(row.targetKey))}
+                  onClick={() => (isDraftProductRow(row) ? removeDraftProduct(row.productId) : removeDraftItem(row.targetKey))}
                   type="text"
                 />
               ),
@@ -917,7 +917,7 @@ function TargetOptionRow({ option }: { option: TargetOption }) {
 
   return (
     <div className="flash-sale-target-option">
-      {imageUrl ? <img alt="" className="flash-sale-target-thumb" src={imageUrl} /> : <div className="flash-sale-target-thumb-placeholder">SP</div>}
+      {imageUrl ? <img alt="" className="flash-sale-target-thumb" src={resolveAssetUrl(imageUrl)} /> : <div className="flash-sale-target-thumb-placeholder">SP</div>}
       <div className="flash-sale-target-info">
         <Text ellipsis strong>{option.product.name}</Text>
         <Text ellipsis type="secondary">{formatTargetSubtitle(option)}</Text>
@@ -936,7 +936,7 @@ function SyncSummary({ campaign }: { campaign: FlashSaleCampaign }) {
 
   return (
     <Flex vertical gap={0}>
-      <Text>{applied}/{campaign.items.length} đã sync</Text>
+      <Text>{applied}/{campaign.items.length} đã áp dụng</Text>
       {failed > 0 ? <Text type="danger">{failed} lỗi</Text> : <Text type="secondary">Không có lỗi</Text>}
     </Flex>
   );
@@ -952,9 +952,9 @@ function buildDraftItemsForProduct(product: Product): DraftFlashSaleItem[] {
     const saleableQuantity = getSaleableQuantity(source);
 
     return {
-      targetKey: variation ? `variation:${product.wooProductId}:${variation.wooVariationId}` : `product:${product.wooProductId}`,
-      wooProductId: product.wooProductId,
-      wooVariationId: variation?.wooVariationId ?? null,
+      targetKey: variation ? `variation:${product.id}:${variation.id}` : `product:${product.id}`,
+      productId: product.id,
+      variationId: variation?.id ?? null,
       productName: product.name,
       productImageUrl: product.imageUrl,
       variationName: variation ? formatVariationAttributes(variation) : null,
@@ -972,31 +972,31 @@ function buildDraftItemsForProduct(product: Product): DraftFlashSaleItem[] {
 }
 
 function buildDraftTableRows(items: DraftFlashSaleItem[]): DraftFlashSaleProductRow[] {
-  const productRows = new Map<number, DraftFlashSaleProductRow>();
+  const productRows = new Map<string, DraftFlashSaleProductRow>();
 
   for (const item of items) {
-    const productKey = `draft-product:${item.wooProductId}`;
+    const productKey = `draft-product:${item.productId}`;
     const itemRow: DraftFlashSaleItemRow = {
       ...item,
       key: item.targetKey,
       rowType: 'item',
     };
 
-    const existingProductRow = productRows.get(item.wooProductId);
+    const existingProductRow = productRows.get(item.productId);
     if (existingProductRow) {
       existingProductRow.children.push(itemRow);
       existingProductRow.itemCount = existingProductRow.children.length;
       continue;
     }
 
-    productRows.set(item.wooProductId, {
+    productRows.set(item.productId, {
       children: [itemRow],
       imageUrl: item.productImageUrl,
       itemCount: 1,
       key: productKey,
       productName: item.productName,
       rowType: 'product',
-      wooProductId: item.wooProductId,
+      productId: item.productId,
     });
   }
 
@@ -1059,10 +1059,10 @@ function buildTargetOptions(products: Product[]): TargetOption[] {
 
     return {
       disabled,
-      label: `${product.name}${disabled ? ' / cần đồng bộ biến thể trước' : suffix}`,
+      label: `${product.name}${disabled ? ' / chưa có biến thể' : suffix}`,
       product,
-      targetKey: `product:${product.wooProductId}`,
-      value: `product:${product.wooProductId}`,
+      targetKey: `product:${product.id}`,
+      value: `product:${product.id}`,
       variation: null,
     };
   });
@@ -1104,11 +1104,7 @@ function getTargetImageUrl(option: TargetOption) {
 }
 
 function getSaleableQuantity(source: Product | ProductVariation) {
-  if (source.availableToSellQuantity !== undefined) {
-    return source.availableToSellQuantity;
-  }
-
-  return source.stockQuantity;
+  return source.manageStock ? (source.stockQuantity ?? 0) : null;
 }
 
 function formatQuantity(value: number | null | undefined) {
@@ -1126,7 +1122,7 @@ function formatTargetSubtitle(option: TargetOption) {
   }
 
   if (option.product.type === 'variable') {
-    return 'Cần đồng bộ biến thể trước';
+    return 'Chưa có biến thể';
   }
 
   const source = getTargetSource(option);
@@ -1193,11 +1189,5 @@ function formatVariationAttributes(variation: ProductVariation) {
     return 'Biến thể';
   }
 
-  return variation.attributes
-    .map((attribute) => {
-      const label = attribute.name || attribute.slug || 'Phân loại';
-      const option = attribute.option || attribute.options?.join(', ');
-      return option ? `${label}: ${option}` : label;
-    })
-    .join(' / ');
+  return variation.attributes.map((attribute) => `${attribute.name}: ${attribute.option}`).join(' / ');
 }

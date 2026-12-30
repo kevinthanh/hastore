@@ -1,473 +1,441 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
+  Alert,
   Button,
   Card,
-  Descriptions,
+  Checkbox,
+  Col,
   Empty,
   Flex,
-  Form,
   Image,
-  Input,
-  InputNumber,
   Modal,
-  Select,
+  Popconfirm,
+  Row,
   Space,
-  Switch,
   Table,
+  Tabs,
   Tag,
   Typography,
-  type FormInstance,
   type TableColumnsType,
 } from 'antd';
+import ArrowLeftOutlined from '@ant-design/icons/es/icons/ArrowLeftOutlined';
+import CopyOutlined from '@ant-design/icons/es/icons/CopyOutlined';
+import DeleteOutlined from '@ant-design/icons/es/icons/DeleteOutlined';
 import EditOutlined from '@ant-design/icons/es/icons/EditOutlined';
-import LinkOutlined from '@ant-design/icons/es/icons/LinkOutlined';
-import ReloadOutlined from '@ant-design/icons/es/icons/ReloadOutlined';
+import PlusOutlined from '@ant-design/icons/es/icons/PlusOutlined';
+import { resolveAssetUrl } from './api/client';
+import { buildProductEditPath, navigateTo } from './appRoutes';
 import { formatDate, formatMoney } from './orderFormatters';
-import { productStatusColors, productStatusLabels, productTypeLabels, stockStatusColors, stockStatusLabels } from './productMeta';
+import { productStatusColors, productStatusLabels, stockStatusColors, stockStatusLabels } from './productMeta';
+import { VariationFormModal } from './ProductForms';
 import type { Product, ProductAttribute, ProductVariation } from './productTypes';
+import { TryOnButton } from './try-on';
+import type { TryOnConfig } from './try-on';
 
 const { Text, Title } = Typography;
 
-export type ProductEditPayload = {
-  sku?: string | null;
-  status?: string;
-  regularPrice?: string | null;
-  salePrice?: string | null;
-  manageStock?: boolean;
-  stockQuantity?: number | null;
-  stockStatus?: string;
-};
-
-type ProductEditValues = {
-  sku?: string | null;
-  status?: string;
-  regularPrice?: number | null;
-  salePrice?: number | null;
-  manageStock?: boolean;
-  stockQuantity?: number | null;
-  stockStatus?: string;
-};
-
 type ProductDetailPanelProps = {
+  accessToken?: string;
+  deleting?: boolean;
+  deletingVariationId?: string | null;
+  duplicating?: boolean;
+  error?: string | null;
   loading: boolean;
+  onAuthExpired?: () => void;
+  onBack: () => void;
+  onDeleteProduct?: (product: Product) => Promise<void>;
+  onDeleteVariation?: (product: Product, variation: ProductVariation) => Promise<void>;
+  onDuplicate?: (product: Product) => Promise<void>;
+  onProductSaved: (product: Product) => void;
   product: Product | null;
-  onSyncVariations?: (product: Product) => Promise<void>;
-  onUpdateProduct?: (product: Product, payload: ProductEditPayload) => Promise<void>;
-  onUpdateVariation?: (product: Product, variation: ProductVariation, payload: ProductEditPayload) => Promise<void>;
-  syncingVariations?: boolean;
-  updatingProduct?: boolean;
-  updatingVariationId?: number | null;
+  tryOnConfig?: TryOnConfig;
 };
 
-const productStatusOptions = [
-  { label: 'Đang bán', value: 'publish' },
-  { label: 'Bản nháp', value: 'draft' },
-  { label: 'Chờ duyệt', value: 'pending' },
-  { label: 'Riêng tư', value: 'private' },
-];
+type StockRow = {
+  key: string;
+  label: string;
+  stock: number | null;
+  cost: string | null;
+  committed: number;
+  shipping: number;
+};
 
-const variationStatusOptions = [
-  { label: 'Đang bán', value: 'publish' },
-  { label: 'Bản nháp', value: 'draft' },
-  { label: 'Riêng tư', value: 'private' },
-];
+const NOT_AVAILABLE = '---';
 
-const stockStatusOptions = [
-  { label: 'Còn hàng', value: 'instock' },
-  { label: 'Hết hàng', value: 'outofstock' },
-  { label: 'Chờ hàng', value: 'onbackorder' },
-];
+const detailStatusLabels: Record<string, string> = {
+  ...productStatusLabels,
+  publish: 'Đang giao dịch',
+};
 
 export function ProductDetailPanel({
+  accessToken,
+  deleting = false,
+  deletingVariationId = null,
+  duplicating = false,
+  error = null,
   loading,
-  onSyncVariations,
-  onUpdateProduct,
-  onUpdateVariation,
+  onAuthExpired,
+  onBack,
+  onDeleteProduct,
+  onDeleteVariation,
+  onDuplicate,
+  onProductSaved,
   product,
-  syncingVariations = false,
-  updatingProduct = false,
-  updatingVariationId = null,
+  tryOnConfig,
 }: ProductDetailPanelProps) {
-  const [productForm] = Form.useForm<ProductEditValues>();
-  const [variationForm] = Form.useForm<ProductEditValues>();
-  const [editingProduct, setEditingProduct] = useState(false);
-  const [editingVariation, setEditingVariation] = useState<ProductVariation | null>(null);
+  // undefined = đóng, null = thêm biến thể mới, ProductVariation = sửa biến thể đó.
+  const [editingVariation, setEditingVariation] = useState<ProductVariation | null | undefined>(undefined);
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
 
-  const openVariationEditor = useCallback(
-    (variation: ProductVariation) => {
-      variationForm.setFieldsValue(buildFormValues(variation));
-      setEditingVariation(variation);
-    },
-    [variationForm],
-  );
-
-  const variationColumns = useMemo<TableColumnsType<ProductVariation>>(
-    () => [
-      {
-        title: 'Phân loại',
-        dataIndex: 'attributes',
-        width: 320,
-        render: (attributes: ProductAttribute[]) => <Text>{formatVariationAttributes(attributes)}</Text>,
-      },
-      {
-        title: 'SKU',
-        dataIndex: 'sku',
-        width: 160,
-        render: (value: string | null) => value || 'N/A',
-      },
-      {
-        title: 'Trạng thái',
-        dataIndex: 'status',
-        width: 130,
-        render: (value: string | null) => (
-          <Tag color={productStatusColors[value ?? ''] ?? 'default'}>{productStatusLabels[value ?? ''] ?? value ?? 'N/A'}</Tag>
-        ),
-      },
-      {
-        title: 'Tồn kho',
-        dataIndex: 'stockStatus',
-        width: 170,
-        render: (value: string | null, variation) => (
-          <Flex vertical gap={0}>
-            <Tag color={stockStatusColors[value ?? ''] ?? 'default'}>{stockStatusLabels[value ?? ''] ?? value ?? 'N/A'}</Tag>
-            <Text type="secondary">{variation.manageStock ? `SL ${variation.stockQuantity ?? 0}` : 'Không theo dõi SL'}</Text>
-          </Flex>
-        ),
-      },
-      {
-        title: 'Giá',
-        dataIndex: 'price',
-        align: 'right',
-        width: 130,
-        render: (value: string | null) => <Text strong>{formatProductMoney(value)}</Text>,
-      },
-      {
-        title: 'Cập nhật',
-        dataIndex: 'dateModified',
-        width: 150,
-        render: (value: string | null) => formatDate(value),
-      },
-      {
-        title: '',
-        key: 'action',
-        align: 'right',
-        width: 90,
-        render: (_, variation) =>
-          onUpdateVariation ? (
-            <Button
-              icon={<EditOutlined />}
-              loading={updatingVariationId === variation.wooVariationId}
-              onClick={() => openVariationEditor(variation)}
-              size="small"
-            >
-              Sửa
+  const header = (
+    <div className="order-page-header">
+      <Button icon={<ArrowLeftOutlined />} onClick={onBack} type="link">
+        Quay lại danh sách sản phẩm
+      </Button>
+      <Space>
+        <Button onClick={onBack}>Thoát</Button>
+        {product && onDeleteProduct ? (
+          <Popconfirm
+            cancelText="Đóng"
+            description="Đơn hàng cũ vẫn giữ tên sản phẩm nhưng không còn liên kết tới sản phẩm này."
+            okButtonProps={{ danger: true, loading: deleting }}
+            okText="Xóa"
+            onConfirm={() => onDeleteProduct(product)}
+            title="Xóa sản phẩm?"
+          >
+            <Button danger icon={<DeleteOutlined />} loading={deleting}>
+              Xóa
             </Button>
-          ) : null,
-      },
-    ],
-    [onUpdateVariation, openVariationEditor, updatingVariationId],
+          </Popconfirm>
+        ) : null}
+        {product ? (
+          <Button icon={<EditOutlined />} onClick={() => navigateTo(buildProductEditPath(product.id))} type="primary">
+            Sửa sản phẩm
+          </Button>
+        ) : null}
+      </Space>
+    </div>
   );
 
   if (!product) {
     return (
-      <Card className="detail-card detail-card-page" loading={loading} title="Chi tiết sản phẩm">
-        <Empty description="Không tìm thấy sản phẩm" />
-      </Card>
+      <section className="orders-mfe order-page product-page">
+        {header}
+        {error ? <Alert className="orders-alert" description={error} showIcon type="error" /> : null}
+        <Card className="order-page-card" loading={loading}>
+          <Empty description="Không tìm thấy sản phẩm" />
+        </Card>
+      </section>
     );
   }
 
-  const adminUrl = buildWooAdminProductUrl(product);
-  const hasVariations = product.type === 'variable' || product.variationCount > 0 || (product.variations?.length ?? 0) > 0;
+  const currentProduct = product;
+  const productImages = product.images?.length ? product.images : product.imageUrl ? [product.imageUrl] : [];
+  const isVariable = product.type === 'variable';
 
-  function openProductEditor() {
-    if (!product) {
-      return;
-    }
+  const stockRows: StockRow[] = isVariable
+    ? product.variations.map((variation) => ({
+        key: variation.id,
+        label: `Chi nhánh mặc định · ${formatVariationAttributes(variation.attributes)}`,
+        stock: variation.manageStock ? (variation.stockQuantity ?? 0) : null,
+        cost: variation.costPrice,
+        committed: product.stockActivity?.[variation.id]?.committed ?? 0,
+        shipping: product.stockActivity?.[variation.id]?.shipping ?? 0,
+      }))
+    : [
+        {
+          key: product.id,
+          label: 'Chi nhánh mặc định',
+          stock: product.manageStock ? (product.stockQuantity ?? 0) : null,
+          cost: product.costPrice,
+          committed: product.stockActivity?.[product.id]?.committed ?? 0,
+          shipping: product.stockActivity?.[product.id]?.shipping ?? 0,
+        },
+      ];
 
-    productForm.setFieldsValue(buildFormValues(product));
-    setEditingProduct(true);
-  }
+  const stockColumns: TableColumnsType<StockRow> = [
+    { title: 'Chi nhánh', dataIndex: 'label', width: 280 },
+    { title: 'Tồn kho', key: 'stock', align: 'center', render: (_, row) => row.stock ?? NOT_AVAILABLE },
+    { title: 'Giá vốn', key: 'cost', align: 'center', render: (_, row) => formatNumber(row.cost) },
+    // Tồn kho đã trừ khi tạo đơn nên số có thể bán bằng tồn kho.
+    { title: 'Có thể bán', key: 'sellable', align: 'center', render: (_, row) => row.stock ?? NOT_AVAILABLE },
+    { title: 'Đang giao dịch', key: 'committed', align: 'center', render: (_, row) => row.committed },
+    { title: 'Hàng đang về', key: 'incoming', align: 'center', render: () => NOT_AVAILABLE },
+    { title: 'Hàng đang giao', key: 'shipping', align: 'center', render: (_, row) => row.shipping },
+    { title: 'Tồn tối thiểu', key: 'min', align: 'center', render: () => NOT_AVAILABLE },
+    { title: 'Tồn tối đa', key: 'max', align: 'center', render: () => NOT_AVAILABLE },
+    { title: 'Điểm lưu kho', key: 'location', align: 'center', render: () => NOT_AVAILABLE },
+  ];
 
-  async function submitProduct(values: ProductEditValues) {
-    if (!product || !onUpdateProduct) {
-      return;
-    }
-
-    await onUpdateProduct(product, toProductEditPayload(values));
-    setEditingProduct(false);
-  }
-
-  async function submitVariation(values: ProductEditValues) {
-    if (!product || !editingVariation || !onUpdateVariation) {
-      return;
-    }
-
-    await onUpdateVariation(product, editingVariation, toProductEditPayload(values));
-    setEditingVariation(null);
-  }
+  const variationColumns: TableColumnsType<ProductVariation> = [
+    {
+      title: 'Phân loại',
+      dataIndex: 'attributes',
+      width: 280,
+      render: (attributes: ProductAttribute[], variation) => (
+        <Flex align="center" gap={8}>
+          {variation.imageUrl ? <Image height={36} src={resolveAssetUrl(variation.imageUrl)} width={36} /> : null}
+          <Text>{formatVariationAttributes(attributes)}</Text>
+        </Flex>
+      ),
+    },
+    { title: 'SKU', dataIndex: 'sku', width: 130, render: (value: string | null) => value || NOT_AVAILABLE },
+    { title: 'Mã vạch', dataIndex: 'barcode', width: 130, render: (value: string | null) => value || NOT_AVAILABLE },
+    {
+      title: 'Khối lượng',
+      dataIndex: 'weight',
+      width: 110,
+      render: (value: string | null, variation) => (value ? `${Number(value)}${variation.weightUnit}` : NOT_AVAILABLE),
+    },
+    {
+      title: 'Trạng thái',
+      dataIndex: 'status',
+      width: 120,
+      render: (value: string) => <Tag color={productStatusColors[value] ?? 'default'}>{productStatusLabels[value] ?? value}</Tag>,
+    },
+    {
+      title: 'Tồn kho',
+      dataIndex: 'stockStatus',
+      width: 160,
+      render: (value: string, variation) => (
+        <Flex vertical gap={0}>
+          <Tag color={stockStatusColors[value] ?? 'default'}>{stockStatusLabels[value] ?? value}</Tag>
+          <Text type="secondary">{variation.manageStock ? `SL ${variation.stockQuantity ?? 0}` : 'Không theo dõi SL'}</Text>
+        </Flex>
+      ),
+    },
+    {
+      title: 'Giá bán',
+      dataIndex: 'price',
+      align: 'right',
+      width: 130,
+      render: (value: string | null, variation) => <PriceText price={value} regularPrice={variation.regularPrice} />,
+    },
+    {
+      title: '',
+      key: 'action',
+      align: 'right',
+      width: 150,
+      render: (_, variation) => (
+        <Space>
+          <Button icon={<EditOutlined />} onClick={() => setEditingVariation(variation)} size="small">
+            Sửa
+          </Button>
+          {onDeleteVariation ? (
+            <Popconfirm
+              cancelText="Đóng"
+              okButtonProps={{ danger: true }}
+              okText="Xóa"
+              onConfirm={() => onDeleteVariation(currentProduct, variation)}
+              title="Xóa biến thể này?"
+            >
+              <Button aria-label="Xóa biến thể" danger icon={<DeleteOutlined />} loading={deletingVariationId === variation.id} size="small" type="text" />
+            </Popconfirm>
+          ) : null}
+        </Space>
+      ),
+    },
+  ];
 
   return (
-    <>
+    <section className="orders-mfe order-page product-page">
+      {header}
+      {error ? <Alert className="orders-alert" description={error} showIcon type="error" /> : null}
+
+      <Title className="product-detail-title" level={3}>
+        {product.name}
+      </Title>
+      <Space className="product-detail-actions" wrap>
+        {onDuplicate ? (
+          <Popconfirm
+            cancelText="Đóng"
+            description="Tạo bản nháp mới với cùng thông tin. SKU, mã vạch được bỏ trống và tồn kho về 0."
+            okText="Sao chép"
+            onConfirm={() => onDuplicate(currentProduct)}
+            title="Sao chép sản phẩm này?"
+          >
+            <Button icon={<CopyOutlined />} loading={duplicating}>
+              Sao chép
+            </Button>
+          </Popconfirm>
+        ) : null}
+        {tryOnConfig ? <TryOnButton config={tryOnConfig} productName={product.name} /> : null}
+      </Space>
+
       <Card
-        className="detail-card detail-card-page"
-        extra={
-          <Space wrap>
-            {onUpdateProduct ? (
-              <Button icon={<EditOutlined />} onClick={openProductEditor} size="small">
-                Sửa sản phẩm
-              </Button>
-            ) : null}
-            {hasVariations && onSyncVariations ? (
-              <Button icon={<ReloadOutlined spin={syncingVariations} />} loading={syncingVariations} onClick={() => onSyncVariations(product)} size="small">
-                Đồng bộ biến thể
-              </Button>
-            ) : null}
-            {product.permalink ? (
-              <Button href={product.permalink} size="small" target="_blank" type="link">
-                Xem ngoài website
-              </Button>
-            ) : null}
-            {adminUrl ? (
-              <Button href={adminUrl} icon={<LinkOutlined />} size="small" target="_blank" type="link">
-                Mở WooCommerce
-              </Button>
-            ) : null}
+        className="order-page-card"
+        loading={loading}
+        title={
+          <Space>
+            <span>Thông tin sản phẩm</span>
+            <Tag color={product.status === 'publish' ? 'orange' : (productStatusColors[product.status] ?? 'default')}>
+              {detailStatusLabels[product.status] ?? product.status}
+            </Tag>
           </Space>
         }
-        loading={loading}
-        title={product.name}
       >
-        <Flex className="product-detail-layout" gap="large">
-          <div className="product-detail-media">
-            {product.imageUrl ? (
-              <Image className="product-detail-image" preview={false} src={product.imageUrl} />
-            ) : (
-              <div className="product-image-placeholder">Không có ảnh</div>
-            )}
-          </div>
-
-          <Flex className="product-detail-content" vertical gap="middle">
-            <div className="detail-summary">
-              <div>
-                <Text type="secondary">Trạng thái</Text>
-                <div>
-                  <Tag color={productStatusColors[product.status] ?? 'default'}>
-                    {productStatusLabels[product.status] ?? product.status}
-                  </Tag>
-                </div>
-              </div>
-              <div>
-                <Text type="secondary">Giá bán</Text>
-                <Title className="detail-total" level={4}>
-                  {formatProductMoney(product.price)}
-                </Title>
-              </div>
-              <div>
-                <Text type="secondary">Tồn kho</Text>
-                <div>
-                  <Tag color={stockStatusColors[product.stockStatus ?? ''] ?? 'default'}>
-                    {stockStatusLabels[product.stockStatus ?? ''] ?? product.stockStatus ?? 'N/A'}
-                  </Tag>
-                </div>
-              </div>
-            </div>
-
-            <Descriptions column={1} size="small">
-              <Descriptions.Item label="SKU">{product.sku || 'N/A'}</Descriptions.Item>
-              <Descriptions.Item label="Loại sản phẩm">{productTypeLabels[product.type ?? ''] ?? product.type ?? 'N/A'}</Descriptions.Item>
-              <Descriptions.Item label="Danh mục">{formatProductCategories(product)}</Descriptions.Item>
-              <Descriptions.Item label="Thuộc tính">{formatProductAttributes(product.raw?.attributes)}</Descriptions.Item>
-              <Descriptions.Item label="Giá niêm yết">{formatProductMoney(product.regularPrice)}</Descriptions.Item>
-              <Descriptions.Item label="Giá khuyến mãi">{formatProductMoney(product.salePrice)}</Descriptions.Item>
-              <Descriptions.Item label="Quản lý kho">{product.manageStock ? 'Có' : 'Không'}</Descriptions.Item>
-              <Descriptions.Item label="Số lượng tồn">{product.stockQuantity ?? 'Không theo dõi số lượng'}</Descriptions.Item>
-              <Descriptions.Item label="Số biến thể">{product.variationCount}</Descriptions.Item>
-              <Descriptions.Item label="Slug">{product.slug || 'N/A'}</Descriptions.Item>
-              <Descriptions.Item label="Cập nhật">{formatDate(product.dateModified)}</Descriptions.Item>
-            </Descriptions>
-          </Flex>
-        </Flex>
-
-        {hasVariations ? (
-          <div className="product-detail-section">
-            <Flex align="center" justify="space-between">
-              <Title className="detail-title" level={5}>
-                Biến thể sản phẩm
-              </Title>
-              <Text type="secondary">{product.variations?.length ?? 0} biến thể đã đồng bộ</Text>
+        <Row gutter={24}>
+          <Col lg={9} xs={24}>
+            <InfoRow label="Mã SKU" value={product.sku} />
+            <InfoRow label="Mã barcode" value={product.barcode} />
+            <InfoRow label="Khối lượng" value={product.weight ? `${Number(product.weight)}${product.weightUnit}` : null} />
+            <InfoRow label="Đơn vị tính" value={product.unit} />
+            <InfoRow label="Phân loại" value={isVariable ? 'Sản phẩm có biến thể' : 'Sản phẩm thường'} />
+            <Button disabled={!product.description} onClick={() => setDescriptionOpen(true)} style={{ padding: 0 }} type="link">
+              Xem mô tả
+            </Button>
+          </Col>
+          <Col lg={9} xs={24}>
+            <InfoRow label="Loại sản phẩm" value={product.category} />
+            <InfoRow label="Nhãn hiệu" value={product.brand} />
+            <InfoRow label="Tags" value={product.tags?.length ? product.tags.map((tag) => <Tag key={tag}>{tag}</Tag>) : null} />
+            <InfoRow label="Ngày tạo" value={formatDate(product.createdAt)} />
+            <InfoRow label="Ngày cập nhật cuối" value={formatDate(product.updatedAt)} />
+          </Col>
+          <Col lg={6} xs={24}>
+            <Flex justify="flex-end">
+              {productImages.length > 0 ? (
+                <Image.PreviewGroup items={productImages.map((url) => resolveAssetUrl(url) ?? url)}>
+                  <Image className="product-detail-image" src={resolveAssetUrl(productImages[0])} style={{ maxHeight: 160, maxWidth: 200, objectFit: 'contain' }} />
+                </Image.PreviewGroup>
+              ) : (
+                <div className="product-image-placeholder">Không có ảnh</div>
+              )}
             </Flex>
-            {product.variations?.length ? (
-              <Table<ProductVariation>
-                columns={variationColumns}
-                dataSource={product.variations}
-                pagination={false}
-                rowKey="id"
-                scroll={{ x: 1050 }}
-                size="small"
-              />
-            ) : (
-              <Empty description="Chưa có dữ liệu biến thể. Bấm Đồng bộ biến thể để lấy từ WooCommerce." image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            )}
-          </div>
-        ) : null}
+          </Col>
+        </Row>
       </Card>
 
-      <Modal
-        confirmLoading={updatingProduct}
-        destroyOnHidden
-        okText="Lưu"
-        onCancel={() => setEditingProduct(false)}
-        onOk={() => productForm.submit()}
-        open={editingProduct}
-        title="Sửa sản phẩm"
-      >
-        <ProductEditForm form={productForm} onFinish={submitProduct} statusOptions={productStatusOptions} />
+      <Row gutter={16}>
+        <Col lg={16} xs={24}>
+          <Card className="order-page-card" title="Giá sản phẩm">
+            <Row gutter={24}>
+              <Col md={12} xs={24}>
+                <InfoRow label="Giá bán lẻ" value={isVariable ? formatPriceRange(product.variations) : formatMoney(product.regularPrice ?? 0)} />
+                <InfoRow label="Giá nhập" value={isVariable ? null : formatMoney(product.costPrice ?? 0)} />
+              </Col>
+              <Col md={12} xs={24}>
+                <InfoRow label="Giá bán buôn" value={isVariable ? null : formatMoney(product.wholesalePrice ?? 0)} />
+                {!isVariable && product.salePrice ? (
+                  <InfoRow
+                    label="Giá khuyến mãi"
+                    value={`${formatMoney(product.salePrice)}${product.dateOnSaleFrom || product.dateOnSaleTo ? ` (${product.dateOnSaleFrom ? formatDate(product.dateOnSaleFrom) : '...'} - ${product.dateOnSaleTo ? formatDate(product.dateOnSaleTo) : '...'})` : ''}`}
+                  />
+                ) : null}
+              </Col>
+            </Row>
+            {isVariable ? <Text type="secondary">Giá bán, giá nhập của từng phân loại xem ở phần Biến thể sản phẩm bên dưới.</Text> : null}
+          </Card>
+        </Col>
+        <Col lg={8} xs={24}>
+          <Card className="order-page-card" title="Thông tin thêm">
+            <Flex gap={12} vertical>
+              <Checkbox checked={product.status === 'publish'} disabled>
+                Cho phép bán
+              </Checkbox>
+              <Checkbox checked={product.manageStock || (isVariable && product.variations.some((variation) => variation.manageStock))} disabled>
+                Quản lý tồn kho theo số lượng
+              </Checkbox>
+            </Flex>
+          </Card>
+        </Col>
+      </Row>
+
+      {isVariable ? (
+        <Card
+          className="order-page-card"
+          extra={
+            <Button icon={<PlusOutlined />} onClick={() => setEditingVariation(null)} size="small" type="primary">
+              Thêm biến thể
+            </Button>
+          }
+          title={`Biến thể sản phẩm (${product.variations.length})`}
+        >
+          {product.variations.length ? (
+            <Table<ProductVariation> columns={variationColumns} dataSource={product.variations} pagination={false} rowKey="id" scroll={{ x: 1000 }} size="small" />
+          ) : (
+            <Empty description="Chưa có biến thể. Bấm Thêm biến thể để tạo." image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          )}
+        </Card>
+      ) : null}
+
+      <Card className="order-page-card product-stock-card">
+        <Tabs
+          items={[
+            {
+              key: 'stock',
+              label: 'Tồn kho',
+              children: <Table<StockRow> columns={stockColumns} dataSource={stockRows} pagination={false} rowKey="key" scroll={{ x: 1100 }} size="middle" />,
+            },
+            { key: 'history', label: 'Lịch sử kho', disabled: true },
+          ]}
+        />
+      </Card>
+
+      <Modal footer={null} onCancel={() => setDescriptionOpen(false)} open={descriptionOpen} title="Mô tả sản phẩm">
+        <Text className="product-description-text">{product.description}</Text>
       </Modal>
 
-      <Modal
-        confirmLoading={Boolean(editingVariation && updatingVariationId === editingVariation.wooVariationId)}
-        destroyOnHidden
-        okText="Lưu"
-        onCancel={() => setEditingVariation(null)}
-        onOk={() => variationForm.submit()}
-        open={Boolean(editingVariation)}
-        title={editingVariation ? `Sửa biến thể ${formatVariationAttributes(editingVariation.attributes)}` : 'Sửa biến thể'}
-      >
-        <ProductEditForm form={variationForm} onFinish={submitVariation} statusOptions={variationStatusOptions} />
-      </Modal>
-    </>
+      <VariationFormModal
+        accessToken={accessToken}
+        onAuthExpired={onAuthExpired}
+        onClose={() => setEditingVariation(undefined)}
+        onSaved={(saved) => {
+          setEditingVariation(undefined);
+          onProductSaved(saved);
+        }}
+        open={editingVariation !== undefined}
+        product={product}
+        variation={editingVariation ?? null}
+      />
+    </section>
   );
 }
 
-function ProductEditForm({
-  form,
-  onFinish,
-  statusOptions,
-}: {
-  form: FormInstance<ProductEditValues>;
-  onFinish: (values: ProductEditValues) => void;
-  statusOptions: Array<{ label: string; value: string }>;
-}) {
+function InfoRow({ label, value }: { label: string; value: ReactNode }) {
+  const empty = value === null || value === undefined || value === '';
+
   return (
-    <Form form={form} layout="vertical" onFinish={onFinish}>
-      <Form.Item label="SKU" name="sku">
-        <Input allowClear placeholder="Nhập SKU" />
-      </Form.Item>
-      <Form.Item label="Trạng thái" name="status">
-        <Select options={statusOptions} />
-      </Form.Item>
-      <Form.Item label="Giá niêm yết" name="regularPrice">
-        <InputNumber className="full-width-input" min={0} precision={0} />
-      </Form.Item>
-      <Form.Item label="Giá khuyến mãi" name="salePrice">
-        <InputNumber className="full-width-input" min={0} precision={0} />
-      </Form.Item>
-      <Form.Item label="Quản lý tồn kho theo số lượng" name="manageStock" valuePropName="checked">
-        <Switch />
-      </Form.Item>
-      <Form.Item label="Số lượng tồn" name="stockQuantity">
-        <InputNumber className="full-width-input" min={0} precision={0} />
-      </Form.Item>
-      <Form.Item label="Trạng thái tồn kho" name="stockStatus">
-        <Select options={stockStatusOptions} />
-      </Form.Item>
-    </Form>
+    <div className="info-row">
+      <span className="info-label">{label}</span>
+      <span className="info-value">: {empty ? NOT_AVAILABLE : value}</span>
+    </div>
   );
 }
 
-function buildFormValues(item: Product | ProductVariation): ProductEditValues {
-  return {
-    sku: item.sku,
-    status: item.status ?? undefined,
-    regularPrice: toNumberOrNull(item.regularPrice),
-    salePrice: toNumberOrNull(item.salePrice),
-    manageStock: item.manageStock,
-    stockQuantity: item.stockQuantity,
-    stockStatus: item.stockStatus ?? undefined,
-  };
+function PriceText({ price, regularPrice }: { price: string | null; regularPrice: string | null }) {
+  const onSale = price !== null && regularPrice !== null && Number(price) < Number(regularPrice);
+
+  return (
+    <Flex align="flex-end" vertical gap={0}>
+      <Text strong>{price ? formatMoney(price) : 'N/A'}</Text>
+      {onSale ? (
+        <Text delete type="secondary">
+          {formatMoney(regularPrice)}
+        </Text>
+      ) : null}
+    </Flex>
+  );
 }
 
-function toProductEditPayload(values: ProductEditValues): ProductEditPayload {
-  return {
-    sku: normalizeNullableText(values.sku),
-    status: values.status,
-    regularPrice: toMoneyPayload(values.regularPrice),
-    salePrice: toMoneyPayload(values.salePrice),
-    manageStock: values.manageStock,
-    stockQuantity: values.stockQuantity ?? null,
-    stockStatus: values.stockStatus,
-  };
+function formatNumber(value: string | null) {
+  return Number(value ?? 0).toLocaleString('vi-VN');
 }
 
-function toMoneyPayload(value: number | null | undefined) {
-  return value === undefined || value === null ? null : String(value);
+export function formatPriceRange(variations: ProductVariation[]) {
+  const prices = variations.map((variation) => variation.price).filter((price): price is string => price !== null).map(Number);
+
+  if (!prices.length) return 'N/A';
+
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  return min === max ? formatMoney(min) : `${formatMoney(min)} - ${formatMoney(max)}`;
 }
 
-function normalizeNullableText(value: string | null | undefined) {
-  if (value === undefined || value === null) {
-    return null;
-  }
-
-  return value.trim() || null;
-}
-
-function toNumberOrNull(value: string | number | null | undefined) {
-  if (value === undefined || value === null || value === '') {
-    return null;
-  }
-
-  const numberValue = Number(value);
-  return Number.isFinite(numberValue) ? numberValue : null;
-}
-
-function formatProductMoney(value: string | null | undefined) {
-  return value ? formatMoney(value) : 'N/A';
-}
-
-function formatProductCategories(product: Product) {
-  const categories = product.raw?.categories?.map((category) => category.name).filter(Boolean) ?? [];
-  return categories.length > 0 ? categories.join(', ') : 'N/A';
-}
-
-function formatProductAttributes(attributes: ProductAttribute[] | undefined) {
-  if (!attributes?.length) {
-    return 'N/A';
-  }
-
-  return attributes
-    .map((attribute) => {
-      const label = attribute.name || attribute.slug || 'Thuộc tính';
-      const options = attribute.options?.length ? attribute.options.join(', ') : attribute.option;
-      return options ? `${label}: ${options}` : label;
-    })
-    .join(' / ');
-}
-
-function formatVariationAttributes(attributes: ProductAttribute[] | undefined) {
+export function formatVariationAttributes(attributes: ProductAttribute[] | undefined) {
   if (!attributes?.length) {
     return 'Chưa có phân loại';
   }
 
-  return attributes
-    .map((attribute) => {
-      const label = attribute.name || attribute.slug || 'Phân loại';
-      const option = attribute.option || attribute.options?.join(', ');
-      return option ? `${label}: ${option}` : label;
-    })
-    .join(' / ');
-}
-
-function buildWooAdminProductUrl(product: Product) {
-  const selfUrl = product.raw?._links?.self?.[0]?.href;
-
-  if (!selfUrl) {
-    return null;
-  }
-
-  try {
-    const url = new URL(selfUrl);
-    return `${url.origin}/wp-admin/post.php?post=${product.wooProductId}&action=edit`;
-  } catch {
-    return null;
-  }
+  return attributes.map((attribute) => `${attribute.name}: ${attribute.option}`).join(' / ');
 }

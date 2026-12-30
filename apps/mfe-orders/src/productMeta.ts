@@ -1,14 +1,12 @@
 export const productStatusLabels: Record<string, string> = {
   publish: 'Đang bán',
   draft: 'Bản nháp',
-  pending: 'Chờ duyệt',
   private: 'Riêng tư',
 };
 
 export const productStatusColors: Record<string, string> = {
   publish: 'green',
   draft: 'default',
-  pending: 'orange',
   private: 'purple',
 };
 
@@ -27,6 +25,4 @@ export const stockStatusColors: Record<string, string> = {
 export const productTypeLabels: Record<string, string> = {
   simple: 'Đơn giản',
   variable: 'Có biến thể',
-  grouped: 'Nhóm sản phẩm',
-  external: 'Bên ngoài',
 };

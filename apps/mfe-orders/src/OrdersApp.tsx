@@ -7,6 +7,7 @@ import {
   Empty,
   Flex,
   Input,
+  App,
   Row,
   Select,
   Space,
@@ -18,12 +19,15 @@ import {
 } from 'antd';
 import ArrowLeftOutlined from '@ant-design/icons/es/icons/ArrowLeftOutlined';
 import FilterOutlined from '@ant-design/icons/es/icons/FilterOutlined';
+import PlusOutlined from '@ant-design/icons/es/icons/PlusOutlined';
 import ReloadOutlined from '@ant-design/icons/es/icons/ReloadOutlined';
 import RightOutlined from '@ant-design/icons/es/icons/RightOutlined';
 import SearchOutlined from '@ant-design/icons/es/icons/SearchOutlined';
 import ShoppingCartOutlined from '@ant-design/icons/es/icons/ShoppingCartOutlined';
 import {
+  buildOrderCreatePath,
   buildOrderDetailPath,
+  buildOrderEditPath,
   buildOrderListPath,
   buildProductDetailPath,
   buildProductListPath,
@@ -33,19 +37,24 @@ import {
 } from './appRoutes';
 import { apiRequest, readRequestError, SESSION_INVALID_MESSAGE } from './api/client';
 import { useApiQuery } from './api/useApiQuery';
+import { useOrderStream, type OrderStreamStatus } from './realtime/useOrderStream';
 import { OrderDetailPanel } from './OrderDetailPanel';
+import { OrderFormPage } from './OrderFormPage';
 import { OverviewView } from './OverviewView';
 import { ProfitCalculatorView } from './ProfitCalculatorView';
+import { ProductFormRoute } from './ProductFormPage';
 import { ProductsView } from './ProductsView';
 import { FlashSalesView } from './FlashSalesView';
+import { InventoryView } from './InventoryView';
 import { ReportsView } from './ReportsView';
-import { ShopeeConnectView } from './shopee/ShopeeConnectView';
-import { ShopeeFlashSaleView } from './shopee/ShopeeFlashSaleView';
+import { ReturnsView } from './ReturnsView';
 import { ShopeeProfitCalculatorView } from './shopee/ShopeeProfitCalculatorView';
 import { TikTokProfitCalculatorView } from './tiktok/TikTokProfitCalculatorView';
+import { TryOnDemoView } from './TryOnDemoView';
 import { formatDate, formatMoney } from './orderFormatters';
-import { statusColors, statusLabels } from './orderMeta';
+import { paymentMethodLabels, statusColors, statusLabels } from './orderMeta';
 import type { Order, OrderRealtimeNotification } from './orderTypes';
+import type { ReturnChangeNotification } from './returnTypes';
 import './orders.css';
 
 const { Text } = Typography;
@@ -55,6 +64,7 @@ type OrdersAppProps = {
   currentPath?: string;
   onAuthExpired?: () => void;
   onNewOrder?: (order: OrderRealtimeNotification) => void;
+  onReturnChange?: (change: ReturnChangeNotification) => void;
   routeKey?: AppRouteKey;
 };
 
@@ -70,10 +80,7 @@ type OrdersResponse = {
 
 const statusOptions = [
   { label: 'Tất cả trạng thái', value: '' },
-  { label: 'Tạm giữ', value: 'on-hold' },
-  { label: 'Đang xử lý', value: 'processing' },
-  { label: 'Hoàn thành', value: 'completed' },
-  { label: 'Đã hủy', value: 'cancelled' },
+  ...Object.entries(statusLabels).map(([value, label]) => ({ label, value })),
 ];
 
 function subscribeToPopstate(onChange: () => void) {
@@ -85,15 +92,29 @@ function readPathname() {
   return window.location.pathname;
 }
 
-export default function OrdersApp({ accessToken, currentPath, onAuthExpired, routeKey }: OrdersAppProps = {}) {
+const streamTagMeta: Record<OrderStreamStatus, { color: string; label: string }> = {
+  connected: { color: 'green', label: 'Realtime: đang bật' },
+  connecting: { color: 'orange', label: 'Realtime: đang kết nối' },
+  disabled: { color: 'default', label: 'Realtime: tắt' },
+};
+
+function OrdersAppContent({
+  accessToken,
+  currentPath,
+  onAuthExpired,
+  onNewOrder,
+  onReturnChange,
+  routeKey,
+}: OrdersAppProps = {}) {
+  const { message } = App.useApp();
   const [canceling, setCanceling] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const [statusUpdating, setStatusUpdating] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [syncing, setSyncing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [returnsRefreshTick, setReturnsRefreshTick] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -112,8 +133,9 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     return params.toString();
   }, [search, status, page, pageSize]);
 
+  const isOrderCreateRoute = appRoute.name === 'order-create';
   const isOrdersRoute = appRoute.name === 'orders' || appRoute.name === 'order-detail';
-  const activeOrderId = appRoute.name === 'order-detail' ? appRoute.id : null;
+  const activeOrderId = appRoute.name === 'order-detail' || appRoute.name === 'order-edit' ? appRoute.id : null;
 
   const ordersQuery = useApiQuery<OrdersResponse>({
     path: isOrdersRoute ? `/api/orders?${queryString}` : null,
@@ -136,13 +158,32 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
   const loading = ordersQuery.loading;
   const error = actionError ?? ordersQuery.error;
 
+  // Stream chạy ở mọi màn (OrdersApp luôn mount) để badge chuông trên shell
+  // cập nhật kể cả khi đang xem màn khác; danh sách đơn reload qua refreshTick.
+  const streamStatus = useOrderStream({
+    accessToken,
+    onAuthExpired,
+    onNewOrder: (order) => {
+      onNewOrder?.(order);
+      void message.success(
+        `Đơn mới #${order.number}: ${order.customerName} - ${formatMoney(order.total)}`,
+      );
+      setRefreshTick((tick) => tick + 1);
+    },
+    onReturnChange: (change) => {
+      onReturnChange?.(change);
+      void message.warning(`Sheet hàng trả về có thay đổi: ${change.summary}`);
+      setReturnsRefreshTick((tick) => tick + 1);
+    },
+  });
+
   const columns = useMemo<TableColumnsType<Order>>(
     () => [
       {
         title: 'Mã đơn',
         dataIndex: 'number',
         width: 110,
-        render: (_, order) => <Text strong>#{order.number ?? order.wooOrderId}</Text>,
+        render: (_, order) => <Text strong>#{order.number}</Text>,
       },
       {
         title: 'Khách hàng',
@@ -150,11 +191,11 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
         width: 330,
         render: (_, order) => (
           <Flex className="table-text-stack" vertical gap={0}>
-            <Text ellipsis={{ tooltip: order.customerName || 'Không có tên' }} strong>
-              {order.customerName || 'Không có tên'}
+            <Text ellipsis={{ tooltip: order.customerName }} strong>
+              {order.customerName}
             </Text>
-            <Text ellipsis={{ tooltip: order.billingPhone || order.billingEmail || 'Chưa có liên hệ' }} type="secondary">
-              {order.billingPhone || order.billingEmail || 'Chưa có liên hệ'}
+            <Text ellipsis={{ tooltip: order.customerPhone || order.customerEmail || 'Chưa có liên hệ' }} type="secondary">
+              {order.customerPhone || order.customerEmail || 'Chưa có liên hệ'}
             </Text>
           </Flex>
         ),
@@ -169,9 +210,12 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
       },
       {
         title: 'Thanh toán',
-        dataIndex: 'paymentMethodTitle',
+        dataIndex: 'paymentMethod',
         width: 220,
-        render: (value: string | null) => <Text ellipsis={{ tooltip: value || 'N/A' }}>{value || 'N/A'}</Text>,
+        render: (value: string | null) => {
+          const label = value ? (paymentMethodLabels[value] ?? value) : 'N/A';
+          return <Text ellipsis={{ tooltip: label }}>{label}</Text>;
+        },
       },
       {
         title: 'Tổng',
@@ -182,9 +226,9 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
       },
       {
         title: 'Ngày tạo',
-        dataIndex: 'dateCreated',
+        dataIndex: 'createdAt',
         width: 150,
-        render: (value: string | null) => formatDate(value),
+        render: (value: string) => formatDate(value),
       },
       {
         title: '',
@@ -197,30 +241,11 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     [],
   );
 
-  async function syncOrders() {
-    setSyncing(true);
-    setActionError(null);
-
-    if (!accessToken) {
-      setActionError(SESSION_INVALID_MESSAGE);
-      setSyncing(false);
-      return;
-    }
-
-    try {
-      await apiRequest('/api/orders/sync', {
-        accessToken,
-        onAuthExpired,
-        method: 'POST',
-        body: { perPage: 50 },
-        fallbackError: 'Đồng bộ thất bại',
-      });
-      setRefreshTick((tick) => tick + 1);
-    } catch (requestError) {
-      setActionError(readRequestError(requestError, 'Không đồng bộ được WooCommerce'));
-    } finally {
-      setSyncing(false);
-    }
+  function handleOrderSaved(savedOrder: Order, isNew: boolean) {
+    void message.success(isNew ? `Đã tạo đơn #${savedOrder.number}` : `Đã lưu đơn #${savedOrder.number}`);
+    // Tăng refreshTick để danh sách và trang chi tiết tải lại dữ liệu mới (chúng dùng chung khóa query khi quay lại).
+    setRefreshTick((tick) => tick + 1);
+    navigateTo(buildOrderDetailPath(savedOrder.id));
   }
 
   async function cancelOrder(order: Order) {
@@ -234,7 +259,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     }
 
     try {
-      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.wooOrderId}/cancel`, {
+      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.id}/cancel`, {
         accessToken,
         onAuthExpired,
         method: 'POST',
@@ -259,7 +284,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     }
 
     try {
-      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.wooOrderId}/status`, {
+      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.id}/status`, {
         accessToken,
         onAuthExpired,
         method: 'POST',
@@ -285,7 +310,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     }
 
     try {
-      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.wooOrderId}/notes`, {
+      const updatedOrder = await apiRequest<Order>(`/api/orders/${order.id}/notes`, {
         accessToken,
         onAuthExpired,
         method: 'POST',
@@ -307,7 +332,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
         ? {
             ...current,
             items: current.items.map((currentOrder) =>
-              currentOrder.wooOrderId === updatedOrder.wooOrderId ? { ...currentOrder, ...updatedOrder } : currentOrder,
+              currentOrder.id === updatedOrder.id ? { ...currentOrder, ...updatedOrder } : currentOrder,
             ),
           }
         : current,
@@ -318,22 +343,18 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     }
   }
 
-  const displayOrder = detailQuery.data ?? orders.find((o) => o.wooOrderId === activeOrderId) ?? null;
+  const displayOrder = detailQuery.data ?? orders.find((o) => o.id === activeOrderId) ?? null;
 
   function openOrderDetail(order: Order) {
-    navigateTo(buildOrderDetailPath(order.wooOrderId));
+    navigateTo(buildOrderDetailPath(order.id));
   }
 
   function backToList() {
     navigateTo(buildOrderListPath());
   }
 
-  if (appRoute.name === 'shopee-connect') {
-    return <ShopeeConnectView accessToken={accessToken} onAuthExpired={onAuthExpired} />;
-  }
-
-  if (appRoute.name === 'shopee-flash-sale') {
-    return <ShopeeFlashSaleView accessToken={accessToken} onAuthExpired={onAuthExpired} />;
+  if (appRoute.name === 'try-on') {
+    return <TryOnDemoView />;
   }
 
   if (appRoute.name === 'shopee-calculator') {
@@ -348,20 +369,38 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     return <ProfitCalculatorView initialTab={appRoute.tab} key={appRoute.tab ?? 'shopee'} />;
   }
 
+  if (appRoute.name === 'product-create' || appRoute.name === 'product-edit') {
+    return (
+      <ProductFormRoute
+        accessToken={accessToken}
+        onAuthExpired={onAuthExpired}
+        productId={appRoute.name === 'product-edit' ? appRoute.id : undefined}
+      />
+    );
+  }
+
   if (appRoute.name === 'products' || appRoute.name === 'product-detail') {
     return (
       <ProductsView
         accessToken={accessToken}
         onAuthExpired={onAuthExpired}
         onBackToProducts={() => navigateTo(buildProductListPath())}
-        onOpenProductDetail={(product) => navigateTo(buildProductDetailPath(product.wooProductId))}
+        onOpenProductDetail={(product) => navigateTo(buildProductDetailPath(product.id))}
         productId={appRoute.name === 'product-detail' ? appRoute.id : undefined}
       />
     );
   }
 
+  if (appRoute.name === 'inventory') {
+    return <InventoryView accessToken={accessToken} onAuthExpired={onAuthExpired} />;
+  }
+
   if (appRoute.name === 'flash-sales') {
     return <FlashSalesView accessToken={accessToken} onAuthExpired={onAuthExpired} />;
+  }
+
+  if (appRoute.name === 'returns') {
+    return <ReturnsView accessToken={accessToken} onAuthExpired={onAuthExpired} refreshTick={returnsRefreshTick} />;
   }
 
   if (appRoute.name === 'overview') {
@@ -372,6 +411,44 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
     return <ReportsView accessToken={accessToken} onAuthExpired={onAuthExpired} onBackToOrders={backToList} />;
   }
 
+  if (isOrderCreateRoute) {
+    return (
+      <OrderFormPage
+        accessToken={accessToken}
+        onAuthExpired={onAuthExpired}
+        onExit={backToList}
+        onSaved={(savedOrder) => handleOrderSaved(savedOrder, true)}
+        order={null}
+      />
+    );
+  }
+
+  if (appRoute.name === 'order-edit') {
+    const editOrder = detailQuery.data;
+
+    // Chờ tải đủ dữ liệu đơn (gồm dòng hàng) rồi mới dựng form để state khởi tạo đúng.
+    if (!editOrder || editOrder.id !== appRoute.id || !editOrder.items) {
+      return (
+        <section className="orders-mfe">
+          <Card className="detail-card detail-card-page" loading={detailQuery.loading} title="Sửa đơn hàng">
+            {detailQuery.error ? <Alert description={detailQuery.error} showIcon type="error" /> : null}
+          </Card>
+        </section>
+      );
+    }
+
+    return (
+      <OrderFormPage
+        accessToken={accessToken}
+        key={editOrder.id}
+        onAuthExpired={onAuthExpired}
+        onExit={() => navigateTo(buildOrderDetailPath(editOrder.id))}
+        onSaved={(savedOrder) => handleOrderSaved(savedOrder, false)}
+        order={editOrder}
+      />
+    );
+  }
+
   if (activeOrderId) {
     return (
       <section className="orders-mfe">
@@ -380,8 +457,8 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
             Danh sách đơn
           </Button>
           <Space className="orders-actions" wrap>
-            <Button icon={<ReloadOutlined spin={syncing} />} loading={syncing} onClick={syncOrders} type="primary">
-              Đồng bộ
+            <Button icon={<ReloadOutlined />} onClick={detailQuery.reload}>
+              Tải lại
             </Button>
           </Space>
         </div>
@@ -395,6 +472,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
           noteSaving={noteSaving}
           onAddNote={addInternalNote}
           onCancelOrder={cancelOrder}
+          onEditOrder={(order) => navigateTo(buildOrderEditPath(order.id))}
           onUpdateStatus={updateOrderStatus}
           order={displayOrder}
           statusUpdating={statusUpdating}
@@ -408,7 +486,7 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
       <Row gutter={[12, 12]}>
         <Col lg={6} md={8} sm={12} xs={24}>
           <Card className="stat-card">
-            <Statistic prefix={<ShoppingCartOutlined />} title="Tổng đơn trong DB" value={total} />
+            <Statistic prefix={<ShoppingCartOutlined />} title="Tổng đơn" value={total} />
           </Card>
         </Col>
         <Col lg={6} md={8} sm={12} xs={24}>
@@ -445,9 +523,12 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
           </Space>
 
           <Space className="orders-actions" wrap>
-            <Tag color="default">Realtime: tạm tắt</Tag>
-            <Button icon={<ReloadOutlined spin={syncing} />} loading={syncing} onClick={syncOrders} type="primary">
-              Đồng bộ
+            <Tag color={streamTagMeta[streamStatus].color}>{streamTagMeta[streamStatus].label}</Tag>
+            <Button icon={<ReloadOutlined />} onClick={ordersQuery.reload}>
+              Tải lại
+            </Button>
+            <Button icon={<PlusOutlined />} onClick={() => navigateTo(buildOrderCreatePath())} type="primary">
+              Tạo đơn
             </Button>
           </Space>
         </div>
@@ -480,9 +561,17 @@ export default function OrdersApp({ accessToken, currentPath, onAuthExpired, rou
             size="middle"
             tableLayout="fixed"
           />
-
         </div>
       </Card>
     </section>
+  );
+}
+
+// Bọc trong <App> của antd để message dùng được theme và ngữ cảnh động của shell (thay cho message tĩnh).
+export default function OrdersApp(props: OrdersAppProps = {}) {
+  return (
+    <App>
+      <OrdersAppContent {...props} />
+    </App>
   );
 }

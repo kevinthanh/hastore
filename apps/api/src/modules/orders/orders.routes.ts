@@ -2,40 +2,29 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { AuthService } from '../auth/auth.service.js';
 import { authenticateRequest } from '../auth/auth.middleware.js';
 import { createOrderStreamToken, ORDER_STREAM_TOKEN_TTL_SECONDS, verifyOrderStreamToken } from '../auth/tokens.js';
-import { WooCommerceClient, WooCommerceRequestError } from '../woocommerce/woocommerce.client.js';
-import { broadcaster, type OrderBroadcastPayload } from '../../realtime/broadcaster.js';
+import {
+  broadcaster,
+  type OrderBroadcastPayload,
+  type ReturnChangeBroadcastPayload,
+} from '../../realtime/broadcaster.js';
 import {
   OrderOperationError,
   OrdersService,
+  type CreateOrderInput,
   type ListOrdersInput,
   type OrderActor,
+  type OrderCustomerInput,
+  type OrderItemInput,
   type OrderReportInput,
-  type SyncOrdersInput,
+  type UpdateOrderInput,
 } from './orders.service.js';
 
 export async function registerOrderRoutes(app: FastifyInstance): Promise<void> {
-  const wooCommerce = new WooCommerceClient({
-    baseUrl: app.config.woocommerceUrl,
-    consumerKey: app.config.woocommerceConsumerKey,
-    consumerSecret: app.config.woocommerceConsumerSecret,
-  });
+  const service = new OrdersService(app.prisma);
+  const auth = (request: Parameters<typeof authenticateRequest>[1], reply: Parameters<typeof authenticateRequest>[2]) =>
+    authenticateRequest(app, request, reply);
 
-  const service = new OrdersService(app.prisma, wooCommerce);
-
-  app.post('/api/orders/sync', { preHandler: (request, reply) => authenticateRequest(app, request, reply) }, async (request) => {
-    const body = toRecord(request.body);
-    const input: SyncOrdersInput = {
-      page: readOptionalPositiveInt(body.page),
-      perPage: readOptionalPositiveInt(body.perPage ?? body.per_page, 50),
-      status: readOptionalString(body.status),
-      after: readOptionalString(body.after),
-      before: readOptionalString(body.before),
-    };
-
-    return service.syncOrders(input);
-  });
-
-  app.get('/api/orders', { preHandler: (request, reply) => authenticateRequest(app, request, reply) }, async (request) => {
+  app.get('/api/orders', { preHandler: auth }, async (request) => {
     const query = toRecord(request.query);
     const input: ListOrdersInput = {
       page: readOptionalPositiveInt(query.page, 1) ?? 1,
@@ -50,33 +39,51 @@ export async function registerOrderRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
-  app.get(
-    '/api/orders/reports/summary',
-    { preHandler: (request, reply) => authenticateRequest(app, request, reply) },
-    async (request, reply) => {
-      const query = toRecord(request.query);
-      const input: OrderReportInput = {
-        from: readOptionalDate(query.from),
-        to: readOptionalDate(query.to),
-      };
+  app.get('/api/orders/reports/summary', { preHandler: auth }, async (request, reply) => {
+    const query = toRecord(request.query);
+    const input: OrderReportInput = {
+      from: readOptionalDate(query.from),
+      to: readOptionalDate(query.to),
+    };
 
-      if ((query.from && !input.from) || (query.to && !input.to)) {
-        return reply.code(400).send({ message: 'Khoảng thời gian báo cáo không hợp lệ.' });
-      }
-
-      return service.getOrderReport(input);
-    },
-  );
-
-  app.get('/api/orders/:wooOrderId', { preHandler: (request, reply) => authenticateRequest(app, request, reply) }, async (request, reply) => {
-    const params = request.params as { wooOrderId?: string };
-    const wooOrderId = Number(params.wooOrderId);
-
-    if (!Number.isInteger(wooOrderId) || wooOrderId <= 0) {
-      return reply.code(400).send({ message: 'Invalid WooCommerce order id.' });
+    if ((query.from && !input.from) || (query.to && !input.to)) {
+      return reply.code(400).send({ message: 'Khoảng thời gian báo cáo không hợp lệ.' });
     }
 
-    const order = await service.getOrderByWooId(wooOrderId);
+    return service.getOrderReport(input);
+  });
+
+  app.get('/api/orders/customers', { preHandler: auth }, async (request) => {
+    const search = readOptionalString(toRecord(request.query).search);
+    return search ? service.suggestCustomers(search) : [];
+  });
+
+  app.post('/api/orders', { preHandler: auth }, async (request, reply) => {
+    const body = toRecord(request.body);
+    const input: CreateOrderInput = {
+      ...readCustomerInput(body),
+      customerName: readOptionalString(body.customerName) ?? '',
+      status: readOptionalString(body.status),
+      items: readItems(body.items) ?? [],
+    };
+
+    try {
+      const order = await service.createOrder(input, getRequestActor(request));
+      broadcaster.broadcast({
+        id: order.id,
+        number: order.number,
+        status: order.status,
+        customerName: order.customerName,
+        total: order.total.toString(),
+      });
+      return reply.code(201).send(order);
+    } catch (error) {
+      return handleOrderOperationError(reply, error);
+    }
+  });
+
+  app.get('/api/orders/:id', { preHandler: auth }, async (request, reply) => {
+    const order = await service.getOrder(readId(request.params));
 
     if (!order) {
       return reply.code(404).send({ message: 'Order not found.' });
@@ -85,96 +92,55 @@ export async function registerOrderRoutes(app: FastifyInstance): Promise<void> {
     return order;
   });
 
-  app.post(
-    '/api/orders/:wooOrderId/status',
-    { preHandler: (request, reply) => authenticateRequest(app, request, reply) },
-    async (request, reply) => {
-      const params = request.params as { wooOrderId?: string };
-      const body = toRecord(request.body);
-      const wooOrderId = Number(params.wooOrderId);
-      const status = readOptionalString(body.status);
+  app.patch('/api/orders/:id', { preHandler: auth }, async (request, reply) => {
+    const body = toRecord(request.body);
+    const input: UpdateOrderInput = {
+      ...readCustomerInput(body),
+      items: readItems(body.items),
+    };
 
-      if (!Number.isInteger(wooOrderId) || wooOrderId <= 0) {
-        return reply.code(400).send({ message: 'Invalid WooCommerce order id.' });
-      }
+    try {
+      return await service.updateOrder(readId(request.params), input, getRequestActor(request));
+    } catch (error) {
+      return handleOrderOperationError(reply, error);
+    }
+  });
 
-      if (!status) {
-        return reply.code(400).send({ message: 'Missing order status.' });
-      }
+  app.post('/api/orders/:id/status', { preHandler: auth }, async (request, reply) => {
+    const status = readOptionalString(toRecord(request.body).status);
 
-      try {
-        const order = await service.updateOrderStatus(wooOrderId, status, getRequestActor(request));
+    if (!status) {
+      return reply.code(400).send({ message: 'Missing order status.' });
+    }
 
-        if (!order) {
-          return reply.code(404).send({ message: 'Order not found.' });
-        }
+    try {
+      return await service.updateOrderStatus(readId(request.params), status, getRequestActor(request));
+    } catch (error) {
+      return handleOrderOperationError(reply, error);
+    }
+  });
 
-        return order;
-      } catch (error) {
-        return handleOrderOperationError(app, reply, error, 'WooCommerce order status update failed');
-      }
-    },
-  );
+  app.post('/api/orders/:id/cancel', { preHandler: auth }, async (request, reply) => {
+    try {
+      return await service.cancelOrder(readId(request.params), getRequestActor(request));
+    } catch (error) {
+      return handleOrderOperationError(reply, error);
+    }
+  });
 
-  app.post(
-    '/api/orders/:wooOrderId/cancel',
-    { preHandler: (request, reply) => authenticateRequest(app, request, reply) },
-    async (request, reply) => {
-      const params = request.params as { wooOrderId?: string };
-      const wooOrderId = Number(params.wooOrderId);
+  app.post('/api/orders/:id/notes', { preHandler: auth }, async (request, reply) => {
+    const content = readOptionalString(toRecord(request.body).content);
 
-      if (!Number.isInteger(wooOrderId) || wooOrderId <= 0) {
-        return reply.code(400).send({ message: 'Invalid WooCommerce order id.' });
-      }
+    if (!content) {
+      return reply.code(400).send({ message: 'Nội dung ghi chú không được để trống.' });
+    }
 
-      try {
-        const order = await service.cancelOrder(wooOrderId, getRequestActor(request));
-
-        if (!order) {
-          return reply.code(404).send({ message: 'Order not found.' });
-        }
-
-        return order;
-      } catch (error) {
-        return handleOrderOperationError(app, reply, error, 'WooCommerce order cancellation failed');
-      }
-    },
-  );
-
-  app.post(
-    '/api/orders/:wooOrderId/notes',
-    { preHandler: (request, reply) => authenticateRequest(app, request, reply) },
-    async (request, reply) => {
-      const params = request.params as { wooOrderId?: string };
-      const body = toRecord(request.body);
-      const wooOrderId = Number(params.wooOrderId);
-      const content = readOptionalString(body.content);
-
-      if (!Number.isInteger(wooOrderId) || wooOrderId <= 0) {
-        return reply.code(400).send({ message: 'Invalid WooCommerce order id.' });
-      }
-
-      if (!content) {
-        return reply.code(400).send({ message: 'Nội dung ghi chú không được để trống.' });
-      }
-
-      try {
-        const order = await service.addInternalNote(wooOrderId, content, getRequestActor(request));
-
-        if (!order) {
-          return reply.code(404).send({ message: 'Order not found.' });
-        }
-
-        return order;
-      } catch (error) {
-        if (error instanceof OrderOperationError) {
-          return reply.code(error.statusCode).send({ message: error.message });
-        }
-
-        throw error;
-      }
-    },
-  );
+    try {
+      return await service.addInternalNote(readId(request.params), content, getRequestActor(request));
+    } catch (error) {
+      return handleOrderOperationError(reply, error);
+    }
+  });
 
   app.post(
     '/api/orders/stream-token',
@@ -237,7 +203,14 @@ export async function registerOrderRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
+    function onReturnChange(data: ReturnChangeBroadcastPayload) {
+      if (!reply.raw.destroyed) {
+        reply.raw.write(`event: return-change\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    }
+
     broadcaster.on('order', onOrder);
+    broadcaster.on('return-change', onReturnChange);
 
     const heartbeat = setInterval(() => {
       if (!reply.raw.destroyed) {
@@ -247,6 +220,7 @@ export async function registerOrderRoutes(app: FastifyInstance): Promise<void> {
 
     reply.raw.on('close', () => {
       broadcaster.off('order', onOrder);
+      broadcaster.off('return-change', onReturnChange);
       clearInterval(heartbeat);
       if (!reply.raw.destroyed) {
         reply.raw.end();
@@ -281,15 +255,6 @@ function readOptionalDate(value: unknown): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
-function readWooCommerceErrorMessage(responseBody: string): string | undefined {
-  try {
-    const parsed = JSON.parse(responseBody) as { message?: unknown };
-    return typeof parsed.message === 'string' && parsed.message.trim() ? parsed.message.trim() : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function getRequestActor(request: { authUser?: { id: string; name: string; email: string } }): OrderActor {
   return {
     userId: request.authUser?.id,
@@ -297,23 +262,78 @@ function getRequestActor(request: { authUser?: { id: string; name: string; email
   };
 }
 
-function handleOrderOperationError(
-  app: FastifyInstance,
-  reply: FastifyReply,
-  error: unknown,
-  logMessage: string,
-) {
-  if (error instanceof OrderOperationError) {
-    return reply.code(error.statusCode).send({ message: error.message });
+function readId(params: unknown) {
+  return (params as { id?: string }).id?.trim() ?? '';
+}
+
+function readCustomerInput(body: Record<string, unknown>): OrderCustomerInput {
+  return {
+    customerName: body.customerName === undefined ? undefined : readOptionalString(body.customerName) ?? '',
+    customerPhone: readOptionalNullableString(body.customerPhone),
+    customerEmail: readOptionalNullableString(body.customerEmail),
+    shippingAddress: readOptionalNullableString(body.shippingAddress),
+    customerNote: readOptionalNullableString(body.customerNote),
+    paymentMethod: readOptionalNullableString(body.paymentMethod),
+    shippingFee: readOptionalNumber(body.shippingFee),
+    discount: readOptionalNumber(body.discount),
+    paidAmount: readOptionalNumber(body.paidAmount),
+    channel: readOptionalString(body.channel),
+    deliveryMethod: readOptionalString(body.deliveryMethod),
+    expectedDeliveryAt: readOptionalNullableDate(body.expectedDeliveryAt),
+    tags: Array.isArray(body.tags) ? body.tags.filter((tag): tag is string => typeof tag === 'string') : undefined,
+  };
+}
+
+function readOptionalNullableDate(value: unknown): Date | null | undefined {
+  if (value === undefined) {
+    return undefined;
   }
 
-  if (error instanceof WooCommerceRequestError) {
-    app.log.error({ err: error, responseBody: error.responseBody }, logMessage);
+  if (value === null || value === '') {
+    return null;
+  }
 
-    const wooMessage = readWooCommerceErrorMessage(error.responseBody);
-    return reply.code(error.statusCode >= 400 && error.statusCode < 500 ? 409 : 502).send({
-      message: wooMessage ? `WooCommerce không cập nhật được đơn: ${wooMessage}` : 'WooCommerce không cập nhật được đơn.',
-    });
+  return typeof value === 'string' || typeof value === 'number' ? new Date(value) : new Date(Number.NaN);
+}
+
+function readItems(value: unknown): OrderItemInput[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  return value.map((item) => {
+    const record = toRecord(item);
+
+    return {
+      productId: readOptionalString(record.productId),
+      variationId: readOptionalString(record.variationId),
+      name: readOptionalString(record.name),
+      sku: readOptionalString(record.sku),
+      quantity: Number(record.quantity),
+      unitPrice: readOptionalNumber(record.unitPrice),
+    };
+  });
+}
+
+function readOptionalNullableString(value: unknown): string | null | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function readOptionalNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+
+  return Number(value);
+}
+
+function handleOrderOperationError(reply: FastifyReply, error: unknown) {
+  if (error instanceof OrderOperationError) {
+    return reply.code(error.statusCode).send({ message: error.message });
   }
 
   throw error;

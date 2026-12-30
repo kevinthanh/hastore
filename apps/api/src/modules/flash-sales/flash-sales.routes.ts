@@ -1,6 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { authenticateRequest } from '../auth/auth.middleware.js';
-import { WooCommerceClient, WooCommerceRequestError } from '../woocommerce/woocommerce.client.js';
 import {
   FlashSaleOperationError,
   FlashSalesService,
@@ -9,12 +8,7 @@ import {
 } from './flash-sales.service.js';
 
 export async function registerFlashSaleRoutes(app: FastifyInstance): Promise<void> {
-  const wooCommerce = new WooCommerceClient({
-    baseUrl: app.config.woocommerceUrl,
-    consumerKey: app.config.woocommerceConsumerKey,
-    consumerSecret: app.config.woocommerceConsumerSecret,
-  });
-  const service = new FlashSalesService(app.prisma, wooCommerce);
+  const service = new FlashSalesService(app.prisma);
   const auth = (request: Parameters<typeof authenticateRequest>[1], reply: Parameters<typeof authenticateRequest>[2]) =>
     authenticateRequest(app, request, reply);
 
@@ -50,7 +44,7 @@ export async function registerFlashSaleRoutes(app: FastifyInstance): Promise<voi
       const input = readCreateCampaignInput(body, request.authUser);
       return await service.createCampaign(input);
     } catch (error) {
-      return handleFlashSaleError(app, reply, error);
+      return handleFlashSaleError(reply, error);
     }
   });
 
@@ -61,7 +55,7 @@ export async function registerFlashSaleRoutes(app: FastifyInstance): Promise<voi
     try {
       return await service.publishCampaign(id);
     } catch (error) {
-      return handleFlashSaleError(app, reply, error);
+      return handleFlashSaleError(reply, error);
     }
   });
 
@@ -72,7 +66,7 @@ export async function registerFlashSaleRoutes(app: FastifyInstance): Promise<voi
     try {
       return await service.cancelCampaign(id);
     } catch (error) {
-      return handleFlashSaleError(app, reply, error);
+      return handleFlashSaleError(reply, error);
     }
   });
 
@@ -83,7 +77,7 @@ export async function registerFlashSaleRoutes(app: FastifyInstance): Promise<voi
     try {
       return await service.syncCampaign(id);
     } catch (error) {
-      return handleFlashSaleError(app, reply, error);
+      return handleFlashSaleError(reply, error);
     }
   });
 }
@@ -106,11 +100,10 @@ function readItems(value: unknown) {
 
   return value.map((item) => {
     const record = toRecord(item);
-    const variationValue = record.wooVariationId ?? record.woo_variation_id;
 
     return {
-      wooProductId: Number(record.wooProductId ?? record.woo_product_id),
-      wooVariationId: variationValue === null || variationValue === undefined || variationValue === '' ? null : Number(variationValue),
+      productId: readRequiredString(record.productId),
+      variationId: readOptionalString(record.variationId) ?? null,
       flashSalePrice: String(record.flashSalePrice ?? record.flash_sale_price ?? ''),
       campaignStockQuantity: readOptionalNumber(record.campaignStockQuantity ?? record.campaign_stock_quantity),
       purchaseLimit: readOptionalNumber(record.purchaseLimit ?? record.purchase_limit),
@@ -158,16 +151,9 @@ function readOptionalPositiveInt(value: unknown, fallback?: number): number | un
   return Number.isInteger(numberValue) && numberValue > 0 ? numberValue : fallback;
 }
 
-function handleFlashSaleError(app: FastifyInstance, reply: FastifyReply, error: unknown) {
+function handleFlashSaleError(reply: FastifyReply, error: unknown) {
   if (error instanceof FlashSaleOperationError) {
     return reply.code(error.statusCode).send({ message: error.message });
-  }
-
-  if (error instanceof WooCommerceRequestError) {
-    app.log.error({ err: error, responseBody: error.responseBody }, 'WooCommerce Flash Sale sync failed');
-    return reply.code(error.statusCode >= 400 && error.statusCode < 500 ? 409 : 502).send({
-      message: 'WooCommerce không cập nhật được Flash Sale.',
-    });
   }
 
   throw error;

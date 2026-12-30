@@ -9,6 +9,7 @@ type OrdersAppProps = {
   currentPath?: string;
   onAuthExpired?: () => void;
   onNewOrder?: (order: OrderRealtimeNotification) => void;
+  onReturnChange?: (change: ReturnChangeNotification) => void;
   routeKey?: AdminRouteKey;
 };
 
@@ -17,15 +18,23 @@ type OrdersRemoteProps = {
   currentPath: string;
   onAuthExpired: () => void;
   onNewOrder: (order: OrderRealtimeNotification) => void;
+  onReturnChange: (change: ReturnChangeNotification) => void;
   routeKey: AdminRouteKey;
 };
 
 export type OrderRealtimeNotification = {
-  wooOrderId: number;
-  number: string | null;
+  id: string;
+  number: string;
   status: string;
-  customerName: string | null;
+  customerName: string;
   total: string;
+};
+
+export type ReturnChangeNotification = {
+  added: number;
+  updated: number;
+  removed: number;
+  summary: string;
 };
 
 const OrdersApp = lazy(() =>
@@ -37,7 +46,7 @@ const OrdersApp = lazy(() =>
   }),
 );
 
-export function OrdersRemote({ accessToken, currentPath, onAuthExpired, onNewOrder, routeKey }: OrdersRemoteProps) {
+export function OrdersRemote({ accessToken, currentPath, onAuthExpired, onNewOrder, onReturnChange, routeKey }: OrdersRemoteProps) {
   return (
     <Suspense
       fallback={
@@ -52,6 +61,7 @@ export function OrdersRemote({ accessToken, currentPath, onAuthExpired, onNewOrd
         currentPath={currentPath}
         onAuthExpired={onAuthExpired}
         onNewOrder={onNewOrder}
+        onReturnChange={onReturnChange}
         routeKey={routeKey}
       />
     </Suspense>

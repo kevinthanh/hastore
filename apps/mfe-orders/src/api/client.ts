@@ -60,3 +60,38 @@ async function readResponseError(response: Response, fallback: string) {
     return fallback;
   }
 }
+
+export type UploadedImage = {
+  url: string;
+  fileName: string;
+  size: number;
+};
+
+/** Upload một ảnh (multipart). `url` là đường dẫn tương đối (/uploads/...) để lưu vào imageUrl. */
+export async function uploadImage(file: File, options: Pick<ApiRequestOptions, 'accessToken' | 'onAuthExpired'>): Promise<UploadedImage> {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const response = await fetch(`${API_BASE_URL}/api/uploads/images`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${options.accessToken}` },
+    body: formData,
+  });
+
+  if (response.status === 401) {
+    options.onAuthExpired?.();
+    throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+  }
+
+  if (!response.ok) {
+    throw new ApiError(await readResponseError(response, `Không upload được ảnh (${response.status})`), response.status);
+  }
+
+  return (await response.json()) as UploadedImage;
+}
+
+/** Ảnh upload lưu dạng /uploads/...; ghép với API_BASE_URL khi hiển thị. */
+export function resolveAssetUrl(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  return url.startsWith('/') ? `${API_BASE_URL}${url}` : url;
+}

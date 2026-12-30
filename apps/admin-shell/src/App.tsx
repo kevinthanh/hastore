@@ -5,7 +5,7 @@ import { ForgotPasswordModal } from './features/auth/ForgotPasswordModal';
 import { useSession } from './features/auth/useSession';
 import { AdminLayout } from './layouts/AdminLayout';
 import { OrdersRemote, type OrderRealtimeNotification } from './remotes/OrdersRemote';
-import { readAdminRoute } from './router';
+import { getPageTitle, isFullPageRoute, readAdminRoute } from './router';
 
 const { Text } = Typography;
 
@@ -22,6 +22,9 @@ export function App() {
     void handleLogout();
   }, [handleLogout]);
   const handleNewOrder = useCallback((_order: OrderRealtimeNotification) => {
+    setNewOrderCount((current) => current + 1);
+  }, []);
+  const handleReturnChange = useCallback(() => {
     setNewOrderCount((current) => current + 1);
   }, []);
   const handleClearNotifications = useCallback(() => {
@@ -67,6 +70,8 @@ export function App() {
         </div>
       ) : session ? (
         <AdminLayout
+          hideHeader={isFullPageRoute(currentPath)}
+          pageTitle={getPageTitle(currentPath)}
           notificationCount={newOrderCount}
           onClearNotifications={handleClearNotifications}
           onLogout={handleLogout}
@@ -77,6 +82,7 @@ export function App() {
             currentPath={currentPath}
             onAuthExpired={handleAuthExpired}
             onNewOrder={handleNewOrder}
+            onReturnChange={handleReturnChange}
             routeKey={readAdminRoute(currentPath)}
           />
         </AdminLayout>

@@ -8,6 +8,8 @@ const { Content } = Layout;
 
 type AdminLayoutProps = {
   children: ReactNode;
+  hideHeader?: boolean;
+  pageTitle: string;
   notificationCount: number;
   onClearNotifications: () => void;
   onLogout: () => void | Promise<void>;
@@ -16,6 +18,8 @@ type AdminLayoutProps = {
 
 export function AdminLayout({
   children,
+  hideHeader = false,
+  pageTitle,
   notificationCount,
   onClearNotifications,
   onLogout,
@@ -28,12 +32,15 @@ export function AdminLayout({
       <Sidebar collapsed={sidebarCollapsed} onCollapse={setSidebarCollapsed} />
 
       <Layout className="admin-main">
-        <HeaderBar
-          notificationCount={notificationCount}
-          onClearNotifications={onClearNotifications}
-          onLogout={onLogout}
-          session={session}
-        />
+        {hideHeader ? null : (
+          <HeaderBar
+            title={pageTitle}
+            notificationCount={notificationCount}
+            onClearNotifications={onClearNotifications}
+            onLogout={onLogout}
+            session={session}
+          />
+        )}
         <Content className="admin-content">{children}</Content>
       </Layout>
     </Layout>

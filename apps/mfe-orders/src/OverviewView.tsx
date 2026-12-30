@@ -21,10 +21,9 @@ type OverviewViewProps = {
 };
 
 const waitingIcons: Record<string, React.ReactNode> = {
-  pending: <DollarOutlined />,
-  'on-hold': <CheckSquareOutlined />,
-  processing: <InboxOutlined />,
-  failed: <ExclamationCircleOutlined />,
+  pending: <InboxOutlined />,
+  confirmed: <CheckSquareOutlined />,
+  shipping: <TruckOutlined />,
   cancelled: <StopOutlined />,
 };
 

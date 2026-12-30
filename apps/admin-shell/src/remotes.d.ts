@@ -1,10 +1,17 @@
 declare module 'mfe_orders/OrdersApp' {
   type OrderRealtimeNotification = {
-    wooOrderId: number;
-    number: string | null;
+    id: string;
+    number: string;
     status: string;
-    customerName: string | null;
+    customerName: string;
     total: string;
+  };
+
+  type ReturnChangeNotification = {
+    added: number;
+    updated: number;
+    removed: number;
+    summary: string;
   };
 
   const OrdersApp: import('react').ComponentType<{
@@ -12,17 +19,20 @@ declare module 'mfe_orders/OrdersApp' {
     currentPath?: string;
     onAuthExpired?: () => void;
     onNewOrder?: (order: OrderRealtimeNotification) => void;
+    onReturnChange?: (change: ReturnChangeNotification) => void;
     routeKey?:
       | 'overview'
       | 'orders'
+      | 'order-create'
       | 'products'
+      | 'inventory'
       | 'flash-sales'
+      | 'returns'
       | 'reports'
       | 'profit-calculator'
-      | 'shopee-connect'
       | 'shopee-calculator'
-      | 'shopee-flash-sale'
-      | 'tiktok-calculator';
+      | 'tiktok-calculator'
+      | 'try-on';
   }>;
   export default OrdersApp;
 }

@@ -1,52 +1,95 @@
 export type AppRoute =
   | { name: 'overview' }
   | { name: 'orders' }
-  | { name: 'order-detail'; id: number }
+  | { name: 'order-create' }
+  | { name: 'order-detail'; id: string }
+  | { name: 'order-edit'; id: string }
   | { name: 'products' }
-  | { name: 'product-detail'; id: number }
+  | { name: 'inventory' }
+  | { name: 'product-create' }
+  | { name: 'product-edit'; id: string }
+  | { name: 'product-detail'; id: string }
   | { name: 'flash-sales' }
+  | { name: 'returns' }
   | { name: 'reports' }
   | { name: 'profit-calculator'; tab?: 'shopee' | 'tiktok' }
-  | { name: 'shopee-connect' }
   | { name: 'shopee-calculator' }
-  | { name: 'shopee-flash-sale' }
-  | { name: 'tiktok-calculator' };
+  | { name: 'tiktok-calculator' }
+  | { name: 'try-on' };
 
 export type AppRouteKey =
   | 'overview'
   | 'orders'
+  | 'order-create'
   | 'products'
+  | 'inventory'
   | 'flash-sales'
+  | 'returns'
   | 'reports'
   | 'profit-calculator'
-  | 'shopee-connect'
   | 'shopee-calculator'
-  | 'shopee-flash-sale'
-  | 'tiktok-calculator';
+  | 'tiktok-calculator'
+  | 'try-on';
+
+// Id đơn hàng và sản phẩm là cuid (chữ thường và số).
+const ORDER_CREATE_PATTERN = /^\/orders\/create\/?$/;
+const ORDER_EDIT_PATTERN = /^\/orders\/([a-z0-9]+)\/edit\/?$/;
+const ORDER_DETAIL_PATTERN = /^\/orders\/([a-z0-9]+)\/?$/;
+const PRODUCT_CREATE_PATTERN = /^\/products\/create\/?$/;
+const PRODUCT_EDIT_PATTERN = /^\/products\/([a-z0-9]+)\/edit\/?$/;
+const PRODUCT_DETAIL_PATTERN = /^\/products\/([a-z0-9]+)\/?$/;
 
 export function readAppRoute(pathname = window.location.pathname): AppRoute {
   if (/^\/overview\/?$/.test(pathname) || pathname === '/') {
     return { name: 'overview' };
   }
 
-  const orderDetailMatch = pathname.match(/^\/orders\/(\d+)\/?$/);
-
-  if (orderDetailMatch) {
-    return { name: 'order-detail', id: Number(orderDetailMatch[1]) };
+  if (ORDER_CREATE_PATTERN.test(pathname)) {
+    return { name: 'order-create' };
   }
 
-  const productDetailMatch = pathname.match(/^\/products\/(\d+)\/?$/);
+  const orderEditMatch = pathname.match(ORDER_EDIT_PATTERN);
+
+  if (orderEditMatch) {
+    return { name: 'order-edit', id: orderEditMatch[1] };
+  }
+
+  const orderDetailMatch = pathname.match(ORDER_DETAIL_PATTERN);
+
+  if (orderDetailMatch) {
+    return { name: 'order-detail', id: orderDetailMatch[1] };
+  }
+
+  if (PRODUCT_CREATE_PATTERN.test(pathname)) {
+    return { name: 'product-create' };
+  }
+
+  const productEditMatch = pathname.match(PRODUCT_EDIT_PATTERN);
+
+  if (productEditMatch) {
+    return { name: 'product-edit', id: productEditMatch[1] };
+  }
+
+  const productDetailMatch = pathname.match(PRODUCT_DETAIL_PATTERN);
 
   if (productDetailMatch) {
-    return { name: 'product-detail', id: Number(productDetailMatch[1]) };
+    return { name: 'product-detail', id: productDetailMatch[1] };
   }
 
   if (/^\/products\/?$/.test(pathname)) {
     return { name: 'products' };
   }
 
+  if (/^\/inventory\/?$/.test(pathname)) {
+    return { name: 'inventory' };
+  }
+
   if (/^\/flash-sales\/?$/.test(pathname)) {
     return { name: 'flash-sales' };
+  }
+
+  if (/^\/returns\/?$/.test(pathname)) {
+    return { name: 'returns' };
   }
 
   if (/^\/reports\/?$/.test(pathname)) {
@@ -57,10 +100,6 @@ export function readAppRoute(pathname = window.location.pathname): AppRoute {
     return { name: 'profit-calculator' };
   }
 
-  if (/^\/shopee\/flash-sale\/?$/.test(pathname)) {
-    return { name: 'shopee-flash-sale' };
-  }
-
   if (/^\/shopee\/calculator\/?$/.test(pathname)) {
     return { name: 'profit-calculator', tab: 'shopee' };
   }
@@ -69,8 +108,8 @@ export function readAppRoute(pathname = window.location.pathname): AppRoute {
     return { name: 'profit-calculator', tab: 'tiktok' };
   }
 
-  if (/^\/shopee/.test(pathname)) {
-    return { name: 'shopee-connect' };
+  if (/^\/try-on\/?$/.test(pathname)) {
+    return { name: 'try-on' };
   }
 
   return { name: 'orders' };
@@ -81,22 +120,34 @@ export function readAppRouteFromShell(routeKey: AppRouteKey | undefined, pathnam
     return readAppRoute(pathname);
   }
 
-  if (routeKey === 'shopee-connect') return { name: 'shopee-connect' };
   if (routeKey === 'shopee-calculator') return { name: 'shopee-calculator' };
-  if (routeKey === 'shopee-flash-sale') return { name: 'shopee-flash-sale' };
   if (routeKey === 'tiktok-calculator') return { name: 'tiktok-calculator' };
+  if (routeKey === 'try-on') return { name: 'try-on' };
   if (routeKey === 'profit-calculator') {
     if (/^\/tiktok\/calculator\/?$/.test(pathname)) return { name: 'profit-calculator', tab: 'tiktok' };
     return { name: 'profit-calculator', tab: 'shopee' };
   }
 
   if (routeKey === 'products') {
-    const productDetailMatch = pathname.match(/^\/products\/(\d+)\/?$/);
-    return productDetailMatch ? { name: 'product-detail', id: Number(productDetailMatch[1]) } : { name: 'products' };
+    if (PRODUCT_CREATE_PATTERN.test(pathname)) return { name: 'product-create' };
+
+    const productEditMatch = pathname.match(PRODUCT_EDIT_PATTERN);
+    if (productEditMatch) return { name: 'product-edit', id: productEditMatch[1] };
+
+    const productDetailMatch = pathname.match(PRODUCT_DETAIL_PATTERN);
+    return productDetailMatch ? { name: 'product-detail', id: productDetailMatch[1] } : { name: 'products' };
+  }
+
+  if (routeKey === 'inventory') {
+    return { name: 'inventory' };
   }
 
   if (routeKey === 'flash-sales') {
     return { name: 'flash-sales' };
+  }
+
+  if (routeKey === 'returns') {
+    return { name: 'returns' };
   }
 
   if (routeKey === 'reports') {
@@ -107,8 +158,13 @@ export function readAppRouteFromShell(routeKey: AppRouteKey | undefined, pathnam
     return { name: 'overview' };
   }
 
-  const orderDetailMatch = pathname.match(/^\/orders\/(\d+)\/?$/);
-  return orderDetailMatch ? { name: 'order-detail', id: Number(orderDetailMatch[1]) } : { name: 'orders' };
+  if (routeKey === 'order-create') return { name: 'order-create' };
+
+  const orderEditMatch = pathname.match(ORDER_EDIT_PATTERN);
+  if (orderEditMatch) return { name: 'order-edit', id: orderEditMatch[1] };
+
+  const orderDetailMatch = pathname.match(ORDER_DETAIL_PATTERN);
+  return orderDetailMatch ? { name: 'order-detail', id: orderDetailMatch[1] } : { name: 'orders' };
 }
 
 export function buildOverviewPath() {
@@ -119,7 +175,15 @@ export function buildOrderListPath() {
   return '/orders';
 }
 
-export function buildOrderDetailPath(orderId: number) {
+export function buildOrderCreatePath() {
+  return '/orders/create';
+}
+
+export function buildOrderEditPath(orderId: string) {
+  return `/orders/${orderId}/edit`;
+}
+
+export function buildOrderDetailPath(orderId: string) {
   return `/orders/${orderId}`;
 }
 
@@ -127,20 +191,28 @@ export function buildProductListPath() {
   return '/products';
 }
 
-export function buildProductDetailPath(productId: number) {
+export function buildProductCreatePath(type?: 'variable') {
+  return type === 'variable' ? '/products/create?type=variable' : '/products/create';
+}
+
+export function buildProductEditPath(productId: string) {
+  return `/products/${productId}/edit`;
+}
+
+export function buildProductDetailPath(productId: string) {
   return `/products/${productId}`;
+}
+
+export function buildInventoryPath() {
+  return '/inventory';
 }
 
 export function buildFlashSalesPath() {
   return '/flash-sales';
 }
 
-export function buildShopeeConnectPath() {
-  return '/shopee/connect';
-}
-
-export function buildShopeeFlashSalePath() {
-  return '/shopee/flash-sale';
+export function buildReturnsPath() {
+  return '/returns';
 }
 
 export function buildShopeeCalculatorPath() {
@@ -153,6 +225,10 @@ export function buildTikTokCalculatorPath() {
 
 export function buildProfitCalculatorPath() {
   return '/profit-calculator';
+}
+
+export function buildTryOnPath() {
+  return '/try-on';
 }
 
 export function navigateTo(pathname: string) {

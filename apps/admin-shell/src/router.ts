@@ -1,26 +1,40 @@
 export type AdminRouteKey =
   | 'overview'
   | 'orders'
+  | 'order-create'
   | 'products'
+  | 'inventory'
   | 'flash-sales'
+  | 'returns'
   | 'reports'
   | 'profit-calculator'
-  | 'shopee-connect'
   | 'shopee-calculator'
-  | 'shopee-flash-sale'
-  | 'tiktok-calculator';
+  | 'tiktok-calculator'
+  | 'try-on';
 
 export function readAdminRoute(pathname = window.location.pathname): AdminRouteKey {
   if (pathname.startsWith('/overview') || pathname === '/') {
     return 'overview';
   }
 
+  if (/^\/orders\/create\/?$/.test(pathname)) {
+    return 'order-create';
+  }
+
   if (pathname.startsWith('/products')) {
     return 'products';
   }
 
+  if (pathname.startsWith('/inventory')) {
+    return 'inventory';
+  }
+
   if (pathname.startsWith('/flash-sales')) {
     return 'flash-sales';
+  }
+
+  if (pathname.startsWith('/returns')) {
+    return 'returns';
   }
 
   if (pathname.startsWith('/reports')) {
@@ -31,10 +45,6 @@ export function readAdminRoute(pathname = window.location.pathname): AdminRouteK
     return 'profit-calculator';
   }
 
-  if (pathname.startsWith('/shopee/flash-sale')) {
-    return 'shopee-flash-sale';
-  }
-
   if (pathname.startsWith('/shopee/calculator')) {
     return 'profit-calculator';
   }
@@ -43,11 +53,40 @@ export function readAdminRoute(pathname = window.location.pathname): AdminRouteK
     return 'profit-calculator';
   }
 
-  if (pathname.startsWith('/shopee')) {
-    return 'shopee-connect';
+  if (pathname.startsWith('/try-on')) {
+    return 'try-on';
   }
 
   return 'orders';
+}
+
+const PAGE_TITLES: Record<AdminRouteKey, string> = {
+  overview: 'Tổng quan',
+  orders: 'Danh sách đơn hàng',
+  'order-create': 'Tạo đơn hàng',
+  products: 'Danh sách sản phẩm',
+  inventory: 'Quản lý kho',
+  'flash-sales': 'Flash Sale',
+  returns: 'Khách trả hàng',
+  reports: 'Báo cáo',
+  'profit-calculator': 'Tính lỗ lãi Sàn',
+  'shopee-calculator': 'Tính lỗ lãi Sàn',
+  'tiktok-calculator': 'Tính lỗ lãi Sàn',
+  'try-on': 'Thử sản phẩm AR',
+};
+
+/** Tiêu đề hiển thị ở header chung theo trang đang mở. */
+export function getPageTitle(pathname = window.location.pathname) {
+  return PAGE_TITLES[readAdminRoute(pathname)];
+}
+
+/** Trang tạo/sửa đơn hàng, thêm/sửa/chi tiết sản phẩm có thanh tiêu đề riêng và nhiều nội dung, nên ẩn header chung để có thêm chỗ. */
+export function isFullPageRoute(pathname = window.location.pathname) {
+  return (
+    /^\/(orders|products)\/create\/?$/.test(pathname) ||
+    /^\/(orders|products)\/[^/]+\/edit\/?$/.test(pathname) ||
+    /^\/products\/[^/]+\/?$/.test(pathname)
+  );
 }
 
 export function navigateTo(pathname: string) {

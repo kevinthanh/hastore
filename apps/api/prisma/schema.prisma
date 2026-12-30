@@ -9,50 +9,59 @@ datasource db {
 }
 
 model Order {
-  id                 String      @id @default(cuid())
-  wooOrderId         Int         @unique
-  number             String?
-  status             String
-  currency           String?
-  total              Decimal     @db.Decimal(12, 2)
-  customerName       String?
-  billingEmail       String?
-  billingPhone       String?
+  id                 String         @id @default(cuid())
+  number             String         @unique
+  status             String         @default("pending")
+  currency           String         @default("VND")
+  subtotal           Decimal        @db.Decimal(12, 2)
+  shippingFee        Decimal        @default(0) @db.Decimal(12, 2)
+  discount           Decimal        @default(0) @db.Decimal(12, 2)
+  total              Decimal        @db.Decimal(12, 2)
+  customerName       String
+  customerPhone      String?
+  customerEmail      String?
+  shippingAddress    String?
+  customerNote       String?
   paymentMethod      String?
-  paymentMethodTitle String?
-  dateCreated        DateTime?
-  dateModified       DateTime?
-  raw                Json
+  channel            String         @default("manual")
+  // carrier | external | store_pickup | deliver_later
+  deliveryMethod     String         @default("store_pickup")
+  expectedDeliveryAt DateTime?
+  paidAmount         Decimal        @default(0) @db.Decimal(12, 2)
+  tags               String[]       @default([])
+  createdById        String?
+  createdByName      String?
   items              OrderItem[]
   notes              OrderNote[]
   histories          OrderHistory[]
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 
-  @@index([status, dateCreated])
-  @@index([number])
-  @@index([billingPhone])
-  @@index([billingEmail])
+  @@index([status, createdAt])
+  @@index([customerPhone])
+  @@index([customerEmail])
 }
 
 model OrderItem {
   id            String   @id @default(cuid())
   orderId       String
-  wooLineItemId Int?
-  productId     Int?
-  variationId   Int?
+  productId     String?
+  variationId   String?
   name          String
+  variationName String?
   sku           String?
   quantity      Int
-  subtotal      Decimal  @db.Decimal(12, 2)
+  unitPrice     Decimal  @db.Decimal(12, 2)
   total         Decimal  @db.Decimal(12, 2)
-  raw           Json
   createdAt     DateTime @default(now())
 
-  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order     Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product?          @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variation ProductVariation? @relation(fields: [variationId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
   @@index([productId])
+  @@index([variationId])
 }
 
 model OrderNote {
@@ -89,67 +98,82 @@ model OrderHistory {
   @@index([createdById])
 }
 
+// Bộ đếm tăng dần dùng cho mã đơn hàng (HS000001...).
+model Counter {
+  key   String @id
+  value Int    @default(0)
+}
+
 model Product {
-  id                String   @id @default(cuid())
-  wooProductId      Int      @unique
-  name              String
-  slug              String?
-  sku               String?
-  type              String?
-  status            String
-  catalogVisibility String?
-  price             Decimal? @db.Decimal(12, 2)
-  regularPrice      Decimal? @db.Decimal(12, 2)
-  salePrice         Decimal? @db.Decimal(12, 2)
-  dateOnSaleFrom    DateTime?
-  dateOnSaleTo      DateTime?
-  stockQuantity     Int?
-  stockStatus       String?
-  manageStock       Boolean  @default(false)
-  imageUrl          String?
-  permalink         String?
-  variationCount    Int      @default(0)
-  dateCreated       DateTime?
-  dateModified      DateTime?
-  raw               Json
-  variations        ProductVariation[]
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id             String             @id @default(cuid())
+  name           String
+  slug           String?            @unique
+  sku            String?            @unique
+  type           String             @default("simple")
+  status         String             @default("publish")
+  description    String?
+  category       String?
+  brand          String?
+  barcode        String?
+  unit           String?
+  weight         Decimal?           @db.Decimal(12, 2)
+  weightUnit     String             @default("g")
+  tags           String[]           @default([])
+  regularPrice   Decimal?           @db.Decimal(12, 2)
+  wholesalePrice Decimal?           @db.Decimal(12, 2)
+  costPrice      Decimal?           @db.Decimal(12, 2)
+  salePrice      Decimal?           @db.Decimal(12, 2)
+  dateOnSaleFrom DateTime?
+  dateOnSaleTo   DateTime?
+  manageStock    Boolean            @default(true)
+  stockQuantity  Int?
+  stockStatus    String             @default("instock")
+  imageUrl       String?
+  // Ảnh sản phẩm theo thứ tự, ảnh đầu tiên là ảnh chính và được chép sang imageUrl.
+  images         String[]           @default([])
+  variations     ProductVariation[]
+  orderItems     OrderItem[]
+  flashSaleItems FlashSaleItem[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 
   @@index([status])
   @@index([stockStatus])
-  @@index([sku])
+  @@index([category])
+  @@index([brand])
+  @@index([barcode])
+  @@index([createdAt])
   @@index([name])
 }
 
 model ProductVariation {
-  id             String   @id @default(cuid())
+  id             String          @id @default(cuid())
   productId      String
-  wooProductId   Int
-  wooVariationId Int      @unique
-  sku            String?
-  price          Decimal? @db.Decimal(12, 2)
-  regularPrice   Decimal? @db.Decimal(12, 2)
-  salePrice      Decimal? @db.Decimal(12, 2)
+  sku            String?         @unique
+  attributes     Json
+  barcode        String?
+  weight         Decimal?        @db.Decimal(12, 2)
+  weightUnit     String          @default("g")
+  regularPrice   Decimal?        @db.Decimal(12, 2)
+  wholesalePrice Decimal?        @db.Decimal(12, 2)
+  costPrice      Decimal?        @db.Decimal(12, 2)
+  salePrice      Decimal?        @db.Decimal(12, 2)
   dateOnSaleFrom DateTime?
   dateOnSaleTo   DateTime?
+  manageStock    Boolean         @default(true)
   stockQuantity  Int?
-  stockStatus    String?
-  manageStock    Boolean  @default(false)
-  attributes     Json
+  stockStatus    String          @default("instock")
   imageUrl       String?
-  status         String?
-  dateCreated    DateTime?
-  dateModified   DateTime?
-  raw            Json
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  status         String          @default("publish")
+  sortOrder      Int             @default(0)
+  orderItems     OrderItem[]
+  flashSaleItems FlashSaleItem[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@index([productId])
-  @@index([wooProductId])
-  @@index([sku])
   @@index([stockStatus])
 }
 
@@ -175,64 +199,40 @@ model FlashSaleCampaign {
 }
 
 model FlashSaleItem {
-  id                     String            @id @default(cuid())
+  id                     String    @id @default(cuid())
   campaignId             String
   targetType             String
   targetKey              String
-  wooProductId           Int
-  wooVariationId         Int?
+  productId              String
+  variationId            String?
   productName            String
   variationName          String?
   sku                    String?
   imageUrl               String?
-  regularPrice           Decimal?          @db.Decimal(12, 2)
-  originalSalePrice      Decimal?          @db.Decimal(12, 2)
+  regularPrice           Decimal?  @db.Decimal(12, 2)
+  originalSalePrice      Decimal?  @db.Decimal(12, 2)
   originalDateOnSaleFrom DateTime?
   originalDateOnSaleTo   DateTime?
-  flashSalePrice         Decimal           @db.Decimal(12, 2)
+  flashSalePrice         Decimal   @db.Decimal(12, 2)
   campaignStockQuantity  Int?
   purchaseLimit          Int?
-  applyStatus            String            @default("pending")
+  applyStatus            String    @default("pending")
   applyMessage           String?
   appliedAt              DateTime?
   revertedAt             DateTime?
   lastSyncedAt           DateTime?
-  rawSnapshot            Json?
-  createdAt              DateTime          @default(now())
-  updatedAt              DateTime          @updatedAt
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
-  campaign FlashSaleCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaign  FlashSaleCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  product   Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variation ProductVariation? @relation(fields: [variationId], references: [id], onDelete: Cascade)
 
   @@unique([campaignId, targetKey])
   @@index([campaignId])
-  @@index([wooProductId])
-  @@index([wooVariationId])
+  @@index([productId])
+  @@index([variationId])
   @@index([applyStatus])
-}
-
-model SyncLog {
-  id           String    @id @default(cuid())
-  source       String
-  status       String
-  startedAt    DateTime  @default(now())
-  finishedAt   DateTime?
-  fetchedCount Int       @default(0)
-  savedCount   Int       @default(0)
-  message      String?
-}
-
-model WebhookEvent {
-  id        String   @id @default(cuid())
-  source    String
-  eventId   String?  @unique
-  topic     String?
-  status    String
-  payload   Json
-  createdAt DateTime @default(now())
-
-  @@index([source])
-  @@index([topic])
-  @@index([createdAt])
 }
 
 model User {
@@ -284,20 +284,40 @@ model RevokedAccessToken {
   @@index([expiresAt])
 }
 
-model ShopeeCredential {
-  id           String   @id @default(cuid())
-  shopId       BigInt   @unique
-  shopName     String?
-  accessToken  String
-  refreshToken String
-  expiresAt    DateTime
-  updatedAt    DateTime @updatedAt
+model ReturnItem {
+  id               String    @id @default(cuid())
+  rowIndex         Int
+  contentHash      String
+  reportDate       String?
+  reportDateParsed DateTime?
+  orderCode        String?
+  channel          String?
+  productName      String?
+  orderedVariant   String?
+  orderedQty       Int?
+  packedVariant    String?
+  packedQty        Int?
+  itemCondition    String?
+  severity         String?
+  note             String?
+  reviewedAt       DateTime?
+  reviewedBy       String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([contentHash])
+  @@index([orderCode])
+  @@index([severity])
+  @@index([reportDateParsed])
 }
 
-model ShopeeConfig {
-  id         String   @id @default("default")
-  partnerId  String
-  partnerKey String
-  isSandbox  Boolean  @default(false)
-  updatedAt  DateTime @updatedAt
+model ReturnChangeEvent {
+  id          String   @id @default(cuid())
+  type        String
+  orderCode   String?
+  productName String?
+  summary     String
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
 }

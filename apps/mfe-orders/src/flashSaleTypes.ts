@@ -7,8 +7,8 @@ export type FlashSaleItem = {
   campaignId: string;
   targetType: 'product' | 'variation';
   targetKey: string;
-  wooProductId: number;
-  wooVariationId: number | null;
+  productId: string;
+  variationId: string | null;
   productName: string;
   variationName: string | null;
   sku: string | null;

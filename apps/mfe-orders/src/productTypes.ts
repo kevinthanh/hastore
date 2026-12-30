@@ -1,90 +1,107 @@
-export type WooProductImage = {
-  id?: number;
-  src?: string;
-  name?: string;
-  alt?: string;
-};
-
-export type ProductCategory = {
-  id?: number;
-  name?: string;
-  slug?: string;
-};
-
 export type ProductAttribute = {
-  id?: number;
-  name?: string;
-  option?: string;
-  options?: string[];
-  slug?: string;
-  variation?: boolean;
-  visible?: boolean;
-};
-
-export type ProductRaw = {
-  attributes?: ProductAttribute[];
-  categories?: ProductCategory[];
-  images?: WooProductImage[];
-  variations?: number[];
-  _links?: {
-    self?: Array<{ href?: string }>;
-  };
+  name: string;
+  option: string;
 };
 
 export type ProductVariation = {
   id: string;
   productId: string;
-  wooProductId: number;
-  wooVariationId: number;
   sku: string | null;
+  attributes: ProductAttribute[];
+  barcode: string | null;
+  weight: string | null;
+  weightUnit: string;
   price: string | null;
   regularPrice: string | null;
+  wholesalePrice: string | null;
+  costPrice: string | null;
   salePrice: string | null;
-  dateOnSaleFrom?: string | null;
-  dateOnSaleTo?: string | null;
-  stockQuantity: number | null;
-  stockStatus: string | null;
-  availableToSellQuantity?: number | null;
-  reservedQuantity?: number;
+  dateOnSaleFrom: string | null;
+  dateOnSaleTo: string | null;
   manageStock: boolean;
-  attributes: ProductAttribute[];
+  stockQuantity: number | null;
+  stockStatus: string;
   imageUrl: string | null;
-  status: string | null;
-  dateCreated: string | null;
-  dateModified: string | null;
-  raw?: {
-    _links?: {
-      self?: Array<{ href?: string }>;
-    };
-  } | null;
+  status: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type Product = {
   id: string;
-  wooProductId: number;
   name: string;
   slug: string | null;
   sku: string | null;
-  type: string | null;
+  type: string;
   status: string;
-  catalogVisibility: string | null;
+  description: string | null;
+  category: string | null;
+  brand: string | null;
+  barcode: string | null;
+  unit: string | null;
+  weight: string | null;
+  weightUnit: string;
+  tags: string[];
   price: string | null;
   regularPrice: string | null;
+  wholesalePrice: string | null;
+  costPrice: string | null;
   salePrice: string | null;
+  dateOnSaleFrom: string | null;
+  dateOnSaleTo: string | null;
+  manageStock: boolean;
+  stockQuantity: number | null;
+  totalStockQuantity: number | null;
+  stockStatus: string;
+  imageUrl: string | null;
+  images: string[];
+  createdAt: string;
+  updatedAt: string;
+  variations: ProductVariation[];
+  /** Chỉ có ở API chi tiết: số lượng trong đơn đang xử lý theo id sản phẩm hoặc biến thể. */
+  stockActivity?: Record<string, { committed: number; shipping: number }>;
+};
+
+/** Trường giá và tồn kho gửi lên API, dùng chung cho sản phẩm và biến thể. */
+export type StockPricePayload = {
+  sku?: string | null;
+  barcode?: string | null;
+  status?: string;
+  regularPrice?: number | null;
+  wholesalePrice?: number | null;
+  costPrice?: number | null;
+  salePrice?: number | null;
   dateOnSaleFrom?: string | null;
   dateOnSaleTo?: string | null;
-  stockQuantity: number | null;
-  stockStatus: string | null;
-  availableToSellQuantity?: number | null;
-  reservedQuantity?: number;
-  manageStock: boolean;
-  imageUrl: string | null;
-  permalink: string | null;
-  variationCount: number;
-  dateCreated: string | null;
-  dateModified: string | null;
-  variations?: ProductVariation[];
-  raw?: ProductRaw | null;
+  manageStock?: boolean;
+  stockQuantity?: number | null;
+  stockStatus?: string;
+  imageUrl?: string | null;
+};
+
+export type ProductVariationPayload = StockPricePayload & {
+  /** Có khi sửa sản phẩm và biến thể đã tồn tại. */
+  id?: string;
+  weight?: number | null;
+  weightUnit?: string;
+  attributes?: ProductAttribute[];
+  sortOrder?: number;
+};
+
+export type ProductPayload = StockPricePayload & {
+  name?: string;
+  category?: string | null;
+  brand?: string | null;
+  unit?: string | null;
+  weight?: number | null;
+  weightUnit?: string;
+  tags?: string[];
+  images?: string[];
+  slug?: string | null;
+  type?: string;
+  description?: string | null;
+  variations?: ProductVariationPayload[];
 };
 
 export type ProductsResponse = {
@@ -95,4 +112,9 @@ export type ProductsResponse = {
     total: number;
     totalPages: number;
   };
+};
+
+export type ProductFacets = {
+  categories: string[];
+  brands: string[];
 };

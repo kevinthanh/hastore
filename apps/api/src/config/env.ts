@@ -4,10 +4,8 @@ export type AppConfig = {
   port: number;
   corsOrigin: string;
   databaseUrl: string;
-  woocommerceUrl: string;
-  woocommerceConsumerKey: string;
-  woocommerceConsumerSecret: string;
-  woocommerceWebhookSecret: string | null;
+  uploadDir: string;
+  maxUploadBytes: number;
   jwtSecret: string;
   jwtExpiresIn: string;
   allowResetTokenResponse: boolean;
@@ -16,11 +14,11 @@ export type AppConfig = {
   adminPhone: string;
   adminPassword: string;
   adminName: string;
-  shopeePartnerId: string | null;
-  shopeePartnerKey: string | null;
-  shopeeRedirectUrl: string | null;
-  shopeeFrontendUrl: string;
-  shopeeIsSandbox: boolean;
+  returnSheetId: string | null;
+  returnSheetGid: string;
+  returnSheetPollSeconds: number;
+  googleSaEmail: string | null;
+  googleSaPrivateKey: string | null;
 };
 
 export function loadConfig(): AppConfig {
@@ -30,10 +28,8 @@ export function loadConfig(): AppConfig {
     port: readPort(readEnv('PORT', '4000')),
     corsOrigin: readEnv('CORS_ORIGIN', 'http://localhost:5173'),
     databaseUrl: readRequiredEnv('DATABASE_URL'),
-    woocommerceUrl: readRequiredEnv('WOOCOMMERCE_URL'),
-    woocommerceConsumerKey: readRequiredEnv('WOOCOMMERCE_CONSUMER_KEY'),
-    woocommerceConsumerSecret: readRequiredEnv('WOOCOMMERCE_CONSUMER_SECRET'),
-    woocommerceWebhookSecret: readOptionalEnv('WOOCOMMERCE_WEBHOOK_SECRET'),
+    uploadDir: readEnv('UPLOAD_DIR', 'uploads'),
+    maxUploadBytes: readPositiveIntEnv('MAX_UPLOAD_BYTES', 5 * 1024 * 1024),
     jwtSecret: readRequiredEnv('JWT_SECRET'),
     jwtExpiresIn: readEnv('JWT_EXPIRES_IN', '8h'),
     allowResetTokenResponse: readBooleanEnv('ALLOW_RESET_TOKEN_RESPONSE', false),
@@ -42,11 +38,12 @@ export function loadConfig(): AppConfig {
     adminPhone: readEnv('ADMIN_PHONE', ''),
     adminPassword: readEnv('ADMIN_PASSWORD', ''),
     adminName: readEnv('ADMIN_NAME', 'Hastore Admin'),
-    shopeePartnerId: readOptionalEnv('SHOPEE_PARTNER_ID'),
-    shopeePartnerKey: readOptionalEnv('SHOPEE_PARTNER_KEY'),
-    shopeeRedirectUrl: readOptionalEnv('SHOPEE_REDIRECT_URL'),
-    shopeeFrontendUrl: readEnv('SHOPEE_FRONTEND_URL', 'http://localhost:5173'),
-    shopeeIsSandbox: readBooleanEnv('SHOPEE_IS_SANDBOX', false),
+    returnSheetId: readOptionalEnv('RETURN_SHEET_ID'),
+    returnSheetGid: readEnv('RETURN_SHEET_GID', '0'),
+    returnSheetPollSeconds: readPositiveIntEnv('RETURN_SHEET_POLL_SECONDS', 60),
+    googleSaEmail: readOptionalEnv('GOOGLE_SA_EMAIL'),
+    // Private key trong .env dùng \n thay cho xuống dòng thật.
+    googleSaPrivateKey: readOptionalEnv('GOOGLE_SA_PRIVATE_KEY')?.replace(/\\n/g, '\n') ?? null,
   };
 }
 
@@ -77,6 +74,22 @@ function readPort(value: string): number {
   }
 
   return port;
+}
+
+function readPositiveIntEnv(name: string, fallback: number): number {
+  const value = process.env[name]?.trim();
+
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid positive integer environment variable ${name}: ${value}`);
+  }
+
+  return parsed;
 }
 
 function readBooleanEnv(name: string, fallback: boolean): boolean {

@@ -1,15 +1,13 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaDb } from '../../database/prisma.js';
-import { WooCommerceClient } from '../woocommerce/woocommerce.client.js';
-import type { WooProductUpdatePayload, WooProductVariationUpdatePayload } from '../woocommerce/woocommerce.types.js';
-import { upsertWooProduct, upsertWooProductVariation } from './products.repository.js';
+import { deriveStockStatus, getEffectivePrice, normalizeSearchText, STOCK_STATUSES } from './product-pricing.js';
 
-const PRODUCT_VARIATION_PAGE_SIZE = 100;
-const MANAGED_PRODUCT_STATUSES = new Set(['publish', 'draft', 'pending', 'private']);
-const MANAGED_VARIATION_STATUSES = new Set(['publish', 'draft', 'private']);
-const STOCK_STATUSES = new Set(['instock', 'outofstock', 'onbackorder']);
-const STOCK_HOLD_ORDER_STATUSES = ['pending', 'on-hold', 'processing'];
-const DEFAULT_IN_STOCK_QUANTITY = 1;
+const PRODUCT_TYPES = new Set(['simple', 'variable']);
+const PRODUCT_STATUSES = new Set(['publish', 'draft', 'private']);
+const OPEN_CAMPAIGN_STATUSES = ['scheduled', 'active'];
+const MAX_VARIATIONS_PER_PRODUCT = 200;
+
+const VARIATION_ORDER_BY = [{ sortOrder: 'asc' }, { createdAt: 'asc' }] satisfies Prisma.ProductVariationOrderByWithRelationInput[];
 
 type ProductWithVariations = Prisma.ProductGetPayload<{
   include: {
@@ -17,44 +15,66 @@ type ProductWithVariations = Prisma.ProductGetPayload<{
   };
 }>;
 
-type ProductVariationWithAvailability = ProductWithVariations['variations'][number] & {
-  availableToSellQuantity: number | null;
-  reservedQuantity: number;
-};
-
-type ProductWithAvailability = Omit<ProductWithVariations, 'variations'> & {
-  availableToSellQuantity: number | null;
-  reservedQuantity: number;
-  variations: ProductVariationWithAvailability[];
-};
-
-export type SyncProductsInput = {
-  page?: number;
-  perPage?: number;
-  status?: string;
-  search?: string;
-  sku?: string;
-};
-
 export type ListProductsInput = {
   page: number;
   limit: number;
   status?: string;
   stockStatus?: string;
+  type?: string;
+  category?: string;
+  brand?: string;
+  createdFrom?: Date;
+  createdTo?: Date;
+  sort?: 'newest' | 'oldest';
   search?: string;
 };
 
-export type UpdateProductInput = {
+export type VariationAttributeInput = {
+  name: string;
+  option: string;
+};
+
+/** Các trường giá và tồn kho dùng chung cho sản phẩm và biến thể. undefined = giữ nguyên. */
+export type StockPriceInput = {
   sku?: string | null;
+  barcode?: string | null;
   status?: string;
-  regularPrice?: string | null;
-  salePrice?: string | null;
+  regularPrice?: number | null;
+  wholesalePrice?: number | null;
+  costPrice?: number | null;
+  salePrice?: number | null;
+  dateOnSaleFrom?: Date | null;
+  dateOnSaleTo?: Date | null;
   manageStock?: boolean;
   stockQuantity?: number | null;
   stockStatus?: string;
+  imageUrl?: string | null;
 };
 
-export type UpdateProductVariationInput = UpdateProductInput;
+export type ProductVariationInput = StockPriceInput & {
+  /** Có khi sửa sản phẩm và biến thể đã tồn tại; không có id nghĩa là tạo biến thể mới. */
+  id?: string;
+  weight?: number | null;
+  weightUnit?: string;
+  attributes?: VariationAttributeInput[];
+  sortOrder?: number;
+};
+
+export type ProductInput = StockPriceInput & {
+  name?: string;
+  category?: string | null;
+  brand?: string | null;
+  unit?: string | null;
+  weight?: number | null;
+  weightUnit?: string;
+  tags?: string[];
+  /** Danh sách ảnh theo thứ tự, ảnh đầu tiên là ảnh chính (đồng bộ sang imageUrl). */
+  images?: string[];
+  slug?: string | null;
+  type?: string;
+  description?: string | null;
+  variations?: ProductVariationInput[];
+};
 
 export class ProductOperationError extends Error {
   constructor(
@@ -66,427 +86,704 @@ export class ProductOperationError extends Error {
 }
 
 export class ProductsService {
-  constructor(
-    private readonly prisma: PrismaDb,
-    private readonly wooCommerce: WooCommerceClient,
-  ) {}
-
-  async syncProducts(input: SyncProductsInput = {}) {
-    const syncLog = await this.prisma.syncLog.create({
-      data: {
-        source: 'woocommerce-products',
-        status: 'running',
-      },
-    });
-
-    try {
-      const products = await this.wooCommerce.listProducts({
-        page: input.page,
-        perPage: input.perPage,
-        status: input.status,
-        search: input.search,
-        sku: input.sku,
-      });
-
-      let variationSavedCount = 0;
-
-      for (const product of products) {
-        const savedProduct = await upsertWooProduct(this.prisma, product);
-
-        if (hasProductVariations(product.type, product.variations?.length ?? 0)) {
-          variationSavedCount += await this.syncVariationsForProduct(savedProduct.id, product.id);
-        } else {
-          await this.prisma.productVariation.deleteMany({ where: { productId: savedProduct.id } });
-        }
-      }
-
-      await this.prisma.syncLog.update({
-        where: { id: syncLog.id },
-        data: {
-          status: 'success',
-          fetchedCount: products.length,
-          savedCount: products.length,
-          message: variationSavedCount > 0 ? `Synced ${variationSavedCount} product variations.` : undefined,
-          finishedAt: new Date(),
-        },
-      });
-
-      return { fetchedCount: products.length, savedCount: products.length, variationSavedCount };
-    } catch (error) {
-      await this.prisma.syncLog.update({
-        where: { id: syncLog.id },
-        data: {
-          status: 'failed',
-          message: error instanceof Error ? error.message : 'Unknown product sync error',
-          finishedAt: new Date(),
-        },
-      });
-
-      throw error;
-    }
-  }
-
-  async syncProductVariations(wooProductId: number) {
-    const product = await this.prisma.product.findUnique({
-      where: { wooProductId },
-      select: { id: true },
-    });
-
-    if (!product) {
-      throw new ProductOperationError('Không tìm thấy sản phẩm trong hệ thống.', 404);
-    }
-
-    const savedCount = await this.syncVariationsForProduct(product.id, wooProductId);
-
-    await this.prisma.product.update({
-      where: { id: product.id },
-      data: { variationCount: savedCount },
-    });
-
-    return {
-      savedCount,
-      product: await this.getProductByWooId(wooProductId),
-    };
-  }
+  constructor(private readonly prisma: PrismaDb) {}
 
   async listProducts(input: ListProductsInput) {
-    if (input.search?.trim()) {
-      return this.listProductsByNormalizedSearch(input);
-    }
-
     const where = buildProductWhere(input);
-    const skip = (input.page - 1) * input.limit;
+    const page = Math.max(input.page, 1);
+    const limit = Math.max(input.limit, 1);
+    const skip = (page - 1) * limit;
+
+    if (input.search?.trim()) {
+      // Tìm kiếm không dấu được lọc trong bộ nhớ vì Postgres mặc định không có unaccent.
+      const products = await this.prisma.product.findMany({
+        where,
+        include: { variations: { orderBy: VARIATION_ORDER_BY } },
+        orderBy: buildProductOrderBy(input.sort),
+      });
+      const filteredProducts = filterProductsBySearch(products, input.search);
+
+      return {
+        items: filteredProducts.slice(skip, skip + limit).map(toProductPayload),
+        pagination: buildPagination(page, limit, filteredProducts.length),
+      };
+    }
 
     const [items, total] = await Promise.all([
       this.prisma.product.findMany({
         where,
-        include: {
-          variations: {
-            orderBy: [{ sku: 'asc' }, { wooVariationId: 'asc' }],
-          },
-        },
-        orderBy: { dateModified: 'desc' },
+        include: { variations: { orderBy: VARIATION_ORDER_BY } },
+        orderBy: buildProductOrderBy(input.sort),
         skip,
-        take: input.limit,
+        take: limit,
       }),
       this.prisma.product.count({ where }),
     ]);
 
     return {
-      items: await this.attachStockAvailability(items),
-      pagination: {
-        page: input.page,
-        limit: input.limit,
-        total,
-        totalPages: Math.ceil(total / input.limit),
-      },
+      items: items.map(toProductPayload),
+      pagination: buildPagination(page, limit, total),
     };
   }
 
-  async getProductByWooId(wooProductId: number) {
-    const product = await this.prisma.product.findUnique({
-      where: { wooProductId },
-      include: {
-        variations: {
-          orderBy: [{ sku: 'asc' }, { wooVariationId: 'asc' }],
-        },
-      },
-    });
+  async getProduct(id: string) {
+    const product = await this.findProduct(id);
 
     if (!product) {
       return null;
     }
 
-    const [item] = await this.attachStockAvailability([product]);
-    return item;
+    return { ...toProductPayload(product), stockActivity: await this.readStockActivity(product) };
   }
 
-  private async listProductsByNormalizedSearch(input: ListProductsInput) {
-    const where = buildProductBaseWhere(input);
-    const normalizedQuery = normalizeSearchText(input.search ?? '');
-    const compactQuery = compactSearchText(input.search ?? '');
-    const queryTokens = normalizedQuery.split(' ').filter(Boolean);
-    const page = Math.max(input.page, 1);
-    const limit = Math.max(input.limit, 1);
+  /**
+   * Số lượng nằm trong các đơn đang xử lý của sản phẩm, theo từng biến thể (hoặc theo sản phẩm nếu không có biến thể).
+   * `committed` là đơn chờ xác nhận hoặc đã xác nhận, `shipping` là đơn đang giao.
+   */
+  private async readStockActivity(product: ProductWithVariations) {
+    const items = await this.prisma.orderItem.findMany({
+      where: { productId: product.id, order: { status: { in: ['pending', 'confirmed', 'shipping'] } } },
+      select: { variationId: true, quantity: true, order: { select: { status: true } } },
+    });
+    const activity: Record<string, { committed: number; shipping: number }> = {};
 
-    const products = await this.prisma.product.findMany({
-      where,
-      include: {
+    for (const item of items) {
+      const key = item.variationId ?? product.id;
+      const row = (activity[key] ??= { committed: 0, shipping: 0 });
+
+      if (item.order.status === 'shipping') {
+        row.shipping += item.quantity;
+      } else {
+        row.committed += item.quantity;
+      }
+    }
+
+    return activity;
+  }
+
+  /** Sao chép sản phẩm thành bản nháp: bỏ SKU và mã vạch (phải duy nhất) và đưa tồn kho về 0. */
+  async duplicateProduct(id: string) {
+    const source = await this.requireProduct(id);
+    const stockQuantity = source.manageStock ? 0 : null;
+
+    const copy = await this.prisma.product.create({
+      data: {
+        name: `${source.name} (bản sao)`.slice(0, 300),
+        slug: await this.resolveSlug(`${source.name} ban sao`),
+        type: source.type,
+        status: 'draft',
+        description: source.description,
+        category: source.category,
+        brand: source.brand,
+        unit: source.unit,
+        weight: source.weight,
+        weightUnit: source.weightUnit,
+        tags: source.tags,
+        regularPrice: source.regularPrice,
+        wholesalePrice: source.wholesalePrice,
+        costPrice: source.costPrice,
+        salePrice: source.salePrice,
+        dateOnSaleFrom: source.dateOnSaleFrom,
+        dateOnSaleTo: source.dateOnSaleTo,
+        manageStock: source.manageStock,
+        stockQuantity,
+        stockStatus: deriveStockStatus(source.manageStock, stockQuantity, source.stockStatus),
+        imageUrl: source.imageUrl,
+        images: source.images,
         variations: {
-          orderBy: [{ sku: 'asc' }, { wooVariationId: 'asc' }],
+          create: source.variations.map((variation) => ({
+            attributes: variation.attributes as Prisma.InputJsonValue,
+            weight: variation.weight,
+            weightUnit: variation.weightUnit,
+            regularPrice: variation.regularPrice,
+            wholesalePrice: variation.wholesalePrice,
+            costPrice: variation.costPrice,
+            salePrice: variation.salePrice,
+            dateOnSaleFrom: variation.dateOnSaleFrom,
+            dateOnSaleTo: variation.dateOnSaleTo,
+            manageStock: variation.manageStock,
+            stockQuantity: variation.manageStock ? 0 : null,
+            stockStatus: deriveStockStatus(variation.manageStock, variation.manageStock ? 0 : null, variation.stockStatus),
+            imageUrl: variation.imageUrl,
+            status: variation.status,
+            sortOrder: variation.sortOrder,
+          })),
         },
       },
-      orderBy: { dateModified: 'desc' },
+      include: { variations: { orderBy: VARIATION_ORDER_BY } },
     });
 
-    const filteredProducts = products.filter((product) => {
-      const searchText = buildProductSearchText(product);
-      const compactText = compactSearchText(searchText);
+    return toProductPayload(copy);
+  }
 
-      if (compactQuery && compactText.includes(compactQuery)) {
-        return true;
-      }
-
-      return queryTokens.every((token) => searchText.includes(token));
-    });
-
-    const skip = (page - 1) * limit;
-
-    const items = filteredProducts.slice(skip, skip + limit);
+  /** Danh sách loại và nhãn hiệu đang dùng, để gợi ý khi nhập và lọc. */
+  async getFacets() {
+    const [categories, brands] = await Promise.all([
+      this.prisma.product.findMany({ where: { category: { not: null } }, distinct: ['category'], select: { category: true }, orderBy: { category: 'asc' } }),
+      this.prisma.product.findMany({ where: { brand: { not: null } }, distinct: ['brand'], select: { brand: true }, orderBy: { brand: 'asc' } }),
+    ]);
 
     return {
-      items: await this.attachStockAvailability(items),
-      pagination: {
-        page,
-        limit,
-        total: filteredProducts.length,
-        totalPages: Math.ceil(filteredProducts.length / limit),
-      },
+      categories: categories.map((row) => row.category).filter((value): value is string => Boolean(value)),
+      brands: brands.map((row) => row.brand).filter((value): value is string => Boolean(value)),
     };
   }
 
-  async updateProduct(wooProductId: number, input: UpdateProductInput) {
-    const currentProduct = await this.prisma.product.findUnique({
-      where: { wooProductId },
-      select: { id: true },
-    });
+  async createProduct(input: ProductInput) {
+    const name = input.name?.trim();
 
-    if (!currentProduct) {
-      throw new ProductOperationError('Không tìm thấy sản phẩm trong hệ thống.', 404);
+    if (!name) {
+      throw new ProductOperationError('Tên sản phẩm không được để trống.', 400);
     }
 
-    const payload = buildWooProductUpdatePayload(input, MANAGED_PRODUCT_STATUSES);
+    const type = input.type ?? (input.variations?.length ? 'variable' : 'simple');
+    validateProductType(type);
 
-    if (Object.keys(payload).length > 0) {
-      const updatedProduct = await this.wooCommerce.updateProduct(wooProductId, payload);
-      const savedProduct = await upsertWooProduct(this.prisma, updatedProduct);
-
-      if (hasProductVariations(updatedProduct.type, updatedProduct.variations?.length ?? 0)) {
-        await this.syncVariationsForProduct(savedProduct.id, wooProductId);
-      }
+    if (type === 'simple' && input.variations?.length) {
+      throw new ProductOperationError('Sản phẩm đơn giản không có biến thể.', 400);
     }
 
-    return this.getProductByWooId(wooProductId);
-  }
+    const variations = input.variations ?? [];
+    validateVariationCount(variations.length);
 
-  async updateProductVariation(wooProductId: number, wooVariationId: number, input: UpdateProductVariationInput) {
-    const currentProduct = await this.prisma.product.findUnique({
-      where: { wooProductId },
-      select: { id: true },
-    });
+    const productData = buildStockPriceData(input, PRODUCT_STATUSES, null);
+    const variationData = variations.map((variation, index) => ({
+      ...buildStockPriceData(variation, PRODUCT_STATUSES, null),
+      ...normalizeWeightFields(variation),
+      attributes: normalizeAttributes(variation.attributes) as Prisma.InputJsonValue,
+      sortOrder: variation.sortOrder ?? index,
+    }));
 
-    if (!currentProduct) {
-      throw new ProductOperationError('Không tìm thấy sản phẩm trong hệ thống.', 404);
-    }
+    await this.ensureSkusAvailable([productData.sku, ...variationData.map((variation) => variation.sku)]);
 
-    const payload = buildWooProductVariationUpdatePayload(input);
-
-    if (Object.keys(payload).length > 0) {
-      const updatedVariation = await this.wooCommerce.updateProductVariation(wooProductId, wooVariationId, payload);
-      await upsertWooProductVariation(this.prisma, currentProduct.id, wooProductId, updatedVariation);
-    }
-
-    return this.getProductByWooId(wooProductId);
-  }
-
-  private async syncVariationsForProduct(productId: string, wooProductId: number) {
-    let page = 1;
-    let savedCount = 0;
-    const syncedVariationIds: number[] = [];
-
-    while (true) {
-      const variations = await this.wooCommerce.listProductVariations(wooProductId, {
-        page,
-        perPage: PRODUCT_VARIATION_PAGE_SIZE,
+    try {
+      const product = await this.prisma.product.create({
+        data: {
+          ...productData,
+          name,
+          slug: await this.resolveSlug(input.slug ?? name),
+          type,
+          description: input.description ?? null,
+          category: normalizeLabel(input.category),
+          brand: normalizeLabel(input.brand),
+          ...normalizeProductExtras(input),
+          variations: {
+            create: variationData,
+          },
+        },
+        include: { variations: { orderBy: VARIATION_ORDER_BY } },
       });
 
-      for (const variation of variations) {
-        await upsertWooProductVariation(this.prisma, productId, wooProductId, variation);
-        syncedVariationIds.push(variation.id);
-      }
+      return toProductPayload(product);
+    } catch (error) {
+      throw mapUniqueError(error);
+    }
+  }
 
-      savedCount += variations.length;
+  /**
+   * Sửa sản phẩm. Khi `variations` được gửi lên, danh sách biến thể được đồng bộ theo đúng danh sách đó:
+   * biến thể có id thì cập nhật, không có id thì tạo mới, biến thể không còn trong danh sách thì bị xóa.
+   */
+  async updateProduct(id: string, input: ProductInput) {
+    const current = await this.requireProduct(id);
 
-      if (variations.length < PRODUCT_VARIATION_PAGE_SIZE) {
-        break;
-      }
-
-      page += 1;
+    if (input.name !== undefined && !input.name.trim()) {
+      throw new ProductOperationError('Tên sản phẩm không được để trống.', 400);
     }
 
-    await this.prisma.productVariation.deleteMany({
-      where: {
-        productId,
-        wooVariationId: syncedVariationIds.length > 0 ? { notIn: syncedVariationIds } : undefined,
-      },
+    const syncedVariations = input.variations;
+    const effectiveType = input.type ?? current.type;
+
+    if (input.type !== undefined) {
+      validateProductType(input.type);
+
+      if (input.type === 'simple' && current.variations.length > 0 && !(syncedVariations && syncedVariations.length === 0)) {
+        throw new ProductOperationError('Xóa hết biến thể trước khi chuyển sang sản phẩm đơn giản.', 409);
+      }
+    }
+
+    if (syncedVariations) {
+      validateVariationCount(syncedVariations.length);
+
+      if (effectiveType === 'variable' && syncedVariations.length === 0) {
+        throw new ProductOperationError('Sản phẩm có biến thể cần ít nhất một biến thể.', 400);
+      }
+
+      if (effectiveType === 'simple' && syncedVariations.length > 0) {
+        throw new ProductOperationError('Sản phẩm đơn giản không có biến thể.', 400);
+      }
+    }
+
+    const data = buildStockPriceData(input, PRODUCT_STATUSES, current);
+    await this.ensureSkusAvailable([input.sku === undefined ? null : data.sku], { productId: id });
+
+    const variationPlan = syncedVariations ? await this.planVariationSync(current, syncedVariations) : null;
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.product.update({
+          where: { id },
+          data: {
+            ...data,
+            name: input.name?.trim(),
+            slug: input.slug === undefined ? undefined : await this.resolveSlug(input.slug ?? input.name ?? current.name, id),
+            type: input.type,
+            description: input.description,
+            category: normalizeLabel(input.category),
+            brand: normalizeLabel(input.brand),
+            ...normalizeProductExtras(input),
+          },
+        });
+
+        if (variationPlan) {
+          if (variationPlan.deleteIds.length > 0) {
+            await tx.productVariation.deleteMany({ where: { id: { in: variationPlan.deleteIds }, productId: id } });
+          }
+
+          for (const item of variationPlan.updates) {
+            await tx.productVariation.update({ where: { id: item.id }, data: item.data });
+          }
+
+          for (const item of variationPlan.creates) {
+            await tx.productVariation.create({ data: { ...item, productId: id } });
+          }
+        }
+      });
+    } catch (error) {
+      throw mapUniqueError(error);
+    }
+
+    return this.getProduct(id);
+  }
+
+  /** Kiểm tra và chuẩn bị các thao tác đồng bộ biến thể (chưa ghi gì vào DB). */
+  private async planVariationSync(product: ProductWithVariations, items: ProductVariationInput[]) {
+    const existingById = new Map(product.variations.map((variation) => [variation.id, variation]));
+    const keptIds = new Set<string>();
+    const updates: Array<{ id: string; data: Prisma.ProductVariationUncheckedUpdateInput }> = [];
+    const creates: Array<Omit<Prisma.ProductVariationUncheckedCreateInput, 'productId'>> = [];
+    const skus: string[] = [];
+
+    items.forEach((item, index) => {
+      const existing = item.id ? existingById.get(item.id) : undefined;
+
+      if (item.id && !existing) {
+        throw new ProductOperationError('Không tìm thấy biến thể của sản phẩm.', 404);
+      }
+
+      if (item.id && keptIds.has(item.id)) {
+        throw new ProductOperationError('Một biến thể bị gửi lặp trong cùng yêu cầu.', 400);
+      }
+
+      const data = {
+        ...buildStockPriceData(item, PRODUCT_STATUSES, existing ?? null),
+        ...normalizeWeightFields(item),
+        attributes: normalizeAttributes(item.attributes) as Prisma.InputJsonValue,
+        sortOrder: index,
+      };
+
+      if (data.sku) {
+        skus.push(data.sku);
+      }
+
+      if (existing) {
+        keptIds.add(existing.id);
+        updates.push({ id: existing.id, data });
+      } else {
+        creates.push(data);
+      }
     });
 
+    if (new Set(skus).size !== skus.length) {
+      throw new ProductOperationError('Có SKU bị trùng giữa các biến thể.', 400);
+    }
+
+    if (skus.length > 0) {
+      const [productWithSku, otherVariationWithSku] = await Promise.all([
+        this.prisma.product.findFirst({ where: { sku: { in: skus } }, select: { sku: true } }),
+        this.prisma.productVariation.findFirst({ where: { sku: { in: skus }, productId: { not: product.id } }, select: { sku: true } }),
+      ]);
+      const duplicate = productWithSku?.sku ?? otherVariationWithSku?.sku;
+
+      if (duplicate) {
+        throw new ProductOperationError(`SKU "${duplicate}" đã được sử dụng.`, 409);
+      }
+    }
+
+    const deleteIds = product.variations.filter((variation) => !keptIds.has(variation.id)).map((variation) => variation.id);
+
+    for (const variationId of deleteIds) {
+      await this.ensureNotInOpenCampaign({ variationId });
+    }
+
+    return { creates, deleteIds, updates };
+  }
+
+  async deleteProduct(id: string) {
+    await this.requireProduct(id);
+    await this.ensureNotInOpenCampaign({ productId: id });
+    await this.prisma.product.delete({ where: { id } });
+  }
+
+  async createVariation(productId: string, input: ProductVariationInput) {
+    const product = await this.requireProduct(productId);
+
+    if (product.type !== 'variable') {
+      throw new ProductOperationError('Chỉ sản phẩm có biến thể mới thêm được biến thể.', 409);
+    }
+
+    validateVariationCount(product.variations.length + 1);
+
+    const data = buildStockPriceData(input, PRODUCT_STATUSES, null);
+    await this.ensureSkusAvailable([data.sku]);
+
+    try {
+      await this.prisma.productVariation.create({
+        data: {
+          ...data,
+          ...normalizeWeightFields(input),
+          productId,
+          attributes: normalizeAttributes(input.attributes) as Prisma.InputJsonValue,
+          sortOrder: input.sortOrder ?? product.variations.length,
+        },
+      });
+    } catch (error) {
+      throw mapUniqueError(error);
+    }
+
+    await this.touchProduct(productId);
+    return this.getProduct(productId);
+  }
+
+  async updateVariation(productId: string, variationId: string, input: ProductVariationInput) {
+    const variation = await this.requireVariation(productId, variationId);
+    const data = buildStockPriceData(input, PRODUCT_STATUSES, variation);
+    await this.ensureSkusAvailable([input.sku === undefined ? null : data.sku], { variationId });
+
+    try {
+      await this.prisma.productVariation.update({
+        where: { id: variationId },
+        data: {
+          ...data,
+          ...normalizeWeightFields(input),
+          attributes: input.attributes === undefined ? undefined : (normalizeAttributes(input.attributes) as Prisma.InputJsonValue),
+          sortOrder: input.sortOrder,
+        },
+      });
+    } catch (error) {
+      throw mapUniqueError(error);
+    }
+
+    await this.touchProduct(productId);
+    return this.getProduct(productId);
+  }
+
+  async deleteVariation(productId: string, variationId: string) {
+    await this.requireVariation(productId, variationId);
+    await this.ensureNotInOpenCampaign({ variationId });
+    await this.prisma.productVariation.delete({ where: { id: variationId } });
+    await this.touchProduct(productId);
+    return this.getProduct(productId);
+  }
+
+  private async findProduct(id: string) {
+    return this.prisma.product.findUnique({
+      where: { id },
+      include: { variations: { orderBy: VARIATION_ORDER_BY } },
+    });
+  }
+
+  private async requireProduct(id: string) {
+    const product = await this.findProduct(id);
+
+    if (!product) {
+      throw new ProductOperationError('Không tìm thấy sản phẩm trong hệ thống.', 404);
+    }
+
+    return product;
+  }
+
+  private async requireVariation(productId: string, variationId: string) {
+    const variation = await this.prisma.productVariation.findFirst({
+      where: { id: variationId, productId },
+    });
+
+    if (!variation) {
+      throw new ProductOperationError('Không tìm thấy biến thể của sản phẩm.', 404);
+    }
+
+    return variation;
+  }
+
+  /** Cập nhật updatedAt của sản phẩm cha để danh sách sắp xếp đúng sau khi sửa biến thể. */
+  private async touchProduct(productId: string) {
     await this.prisma.product.update({
       where: { id: productId },
-      data: { variationCount: savedCount },
+      data: { updatedAt: new Date() },
     });
-
-    return savedCount;
   }
 
-  private async attachStockAvailability(products: ProductWithVariations[]): Promise<ProductWithAvailability[]> {
-    if (!products.length) {
-      return [];
+  /** SKU là duy nhất trên cả sản phẩm và biến thể. */
+  private async ensureSkusAvailable(skus: Array<string | null | undefined>, exclude: { productId?: string; variationId?: string } = {}) {
+    const values = skus.filter((sku): sku is string => Boolean(sku));
+
+    if (new Set(values).size !== values.length) {
+      throw new ProductOperationError('Có SKU bị trùng trong cùng yêu cầu.', 400);
     }
 
-    const productIds = products.map((product) => product.wooProductId);
-    const variationIds = products.flatMap((product) => product.variations.map((variation) => variation.wooVariationId));
-    const [directProductReserved, allProductReserved, variationReserved] = await Promise.all([
-      this.getReservedQuantitiesByProductId(productIds, false),
-      this.getReservedQuantitiesByProductId(productIds, true),
-      this.getReservedQuantitiesByVariationId(variationIds),
+    if (!values.length) {
+      return;
+    }
+
+    const [product, variation] = await Promise.all([
+      this.prisma.product.findFirst({
+        where: { sku: { in: values }, id: exclude.productId ? { not: exclude.productId } : undefined },
+        select: { sku: true },
+      }),
+      this.prisma.productVariation.findFirst({
+        where: { sku: { in: values }, id: exclude.variationId ? { not: exclude.variationId } : undefined },
+        select: { sku: true },
+      }),
     ]);
+    const duplicate = product?.sku ?? variation?.sku;
 
-    return products.map((product) => {
-      const variations = product.variations.map((variation) => {
-        const reservedQuantity = variationReserved.get(variation.wooVariationId) ?? 0;
-        const stockQuantity = getDisplayStockQuantity(variation.stockQuantity, variation.stockStatus);
+    if (duplicate) {
+      throw new ProductOperationError(`SKU "${duplicate}" đã được sử dụng.`, 409);
+    }
+  }
 
-        return {
-          ...variation,
-          reservedQuantity,
-          availableToSellQuantity: calculateAvailableToSellQuantity(stockQuantity, reservedQuantity),
-        };
+  private async ensureNotInOpenCampaign(target: { productId?: string; variationId?: string }) {
+    const item = await this.prisma.flashSaleItem.findFirst({
+      where: {
+        ...target,
+        campaign: { status: { in: OPEN_CAMPAIGN_STATUSES } },
+      },
+      include: { campaign: true },
+    });
+
+    if (item) {
+      throw new ProductOperationError(`Sản phẩm đang nằm trong chiến dịch Flash Sale "${item.campaign.name}".`, 409);
+    }
+  }
+
+  private async resolveSlug(source: string, excludeId?: string) {
+    const base = slugify(source) || 'san-pham';
+    let candidate = base;
+
+    for (let suffix = 2; ; suffix += 1) {
+      const existing = await this.prisma.product.findFirst({
+        where: { slug: candidate, id: excludeId ? { not: excludeId } : undefined },
+        select: { id: true },
       });
-      const productStockQuantity = getDisplayStockQuantity(product.stockQuantity, product.stockStatus);
-      const usesVariationStock = product.type === 'variable' && !product.manageStock && variations.length > 0;
-      const usesProductWideReservations = product.manageStock || (product.type === 'variable' && variations.length === 0);
-      const reservedQuantity = usesVariationStock
-        ? sumKnownQuantities(variations.map((variation) => variation.reservedQuantity)) ?? 0
-        : (usesProductWideReservations ? allProductReserved : directProductReserved).get(product.wooProductId) ?? 0;
-      const availableToSellQuantity = usesVariationStock
-        ? sumKnownQuantities(variations.map((variation) => variation.availableToSellQuantity))
-        : calculateAvailableToSellQuantity(productStockQuantity, reservedQuantity);
 
-      return {
-        ...product,
-        variations,
-        reservedQuantity,
-        availableToSellQuantity,
-      };
-    });
-  }
-
-  private async getReservedQuantitiesByProductId(productIds: number[], includeVariationItems: boolean) {
-    const reservedQuantities = new Map<number, number>();
-
-    if (!productIds.length) {
-      return reservedQuantities;
-    }
-
-    const rows = await this.prisma.orderItem.groupBy({
-      by: ['productId'],
-      where: {
-        productId: { in: productIds },
-        order: {
-          status: { in: STOCK_HOLD_ORDER_STATUSES },
-        },
-        ...(includeVariationItems ? {} : { OR: [{ variationId: null }, { variationId: 0 }] }),
-      },
-      _sum: {
-        quantity: true,
-      },
-    });
-
-    for (const row of rows) {
-      if (row.productId !== null) {
-        reservedQuantities.set(row.productId, row._sum.quantity ?? 0);
+      if (!existing) {
+        return candidate;
       }
+
+      candidate = `${base}-${suffix}`;
     }
-
-    return reservedQuantities;
-  }
-
-  private async getReservedQuantitiesByVariationId(variationIds: number[]) {
-    const reservedQuantities = new Map<number, number>();
-
-    if (!variationIds.length) {
-      return reservedQuantities;
-    }
-
-    const rows = await this.prisma.orderItem.groupBy({
-      by: ['variationId'],
-      where: {
-        variationId: { in: variationIds },
-        order: {
-          status: { in: STOCK_HOLD_ORDER_STATUSES },
-        },
-      },
-      _sum: {
-        quantity: true,
-      },
-    });
-
-    for (const row of rows) {
-      if (row.variationId !== null) {
-        reservedQuantities.set(row.variationId, row._sum.quantity ?? 0);
-      }
-    }
-
-    return reservedQuantities;
   }
 }
 
-function getDisplayStockQuantity(quantity: number | null, stockStatus: string | null) {
-  if (stockStatus === 'outofstock') {
-    return 0;
+type StockPriceState = {
+  regularPrice: Prisma.Decimal | null;
+  salePrice: Prisma.Decimal | null;
+  manageStock: boolean;
+  stockQuantity: number | null;
+  stockStatus: string;
+};
+
+/** Chuẩn hóa và kiểm tra trường giá/tồn kho. `current` là bản ghi hiện có khi cập nhật, null khi tạo mới. */
+function buildStockPriceData(input: StockPriceInput, validStatuses: Set<string>, current: StockPriceState | null) {
+  if (input.status !== undefined && !validStatuses.has(input.status)) {
+    throw new ProductOperationError('Trạng thái sản phẩm không hợp lệ.', 400);
   }
 
-  if (stockStatus === 'instock' && (quantity === null || quantity <= 0)) {
-    return DEFAULT_IN_STOCK_QUANTITY;
+  if (input.stockStatus !== undefined && !STOCK_STATUSES.has(input.stockStatus)) {
+    throw new ProductOperationError('Trạng thái tồn kho không hợp lệ.', 400);
   }
 
-  return quantity;
+  const regularPrice = validateMoney(input.regularPrice, 'Giá gốc');
+  const wholesalePrice = validateMoney(input.wholesalePrice, 'Giá bán buôn');
+  const costPrice = validateMoney(input.costPrice, 'Giá nhập');
+  const salePrice = validateMoney(input.salePrice, 'Giá khuyến mãi');
+  const nextRegularPrice = regularPrice === undefined ? toNumberOrNull(current?.regularPrice) : regularPrice;
+  const nextSalePrice = salePrice === undefined ? toNumberOrNull(current?.salePrice) : salePrice;
+
+  if (nextSalePrice !== null && nextRegularPrice !== null && nextSalePrice >= nextRegularPrice) {
+    throw new ProductOperationError('Giá khuyến mãi phải nhỏ hơn giá gốc.', 400);
+  }
+
+  if (input.dateOnSaleFrom && input.dateOnSaleTo && input.dateOnSaleTo <= input.dateOnSaleFrom) {
+    throw new ProductOperationError('Thời gian kết thúc khuyến mãi phải sau thời gian bắt đầu.', 400);
+  }
+
+  if (input.stockQuantity !== undefined && input.stockQuantity !== null && (!Number.isInteger(input.stockQuantity) || input.stockQuantity < 0)) {
+    throw new ProductOperationError('Số lượng tồn kho phải là số nguyên không âm.', 400);
+  }
+
+  const manageStock = input.manageStock ?? current?.manageStock ?? true;
+  const stockQuantity = input.stockQuantity === undefined ? (current?.stockQuantity ?? (current ? null : 0)) : input.stockQuantity;
+  const stockStatus = deriveStockStatus(manageStock, stockQuantity, input.stockStatus ?? current?.stockStatus ?? 'instock');
+
+  return {
+    sku: input.sku === undefined ? undefined : input.sku?.trim() || null,
+    barcode: normalizeLabel(input.barcode),
+    status: input.status,
+    regularPrice,
+    wholesalePrice,
+    costPrice,
+    salePrice,
+    dateOnSaleFrom: input.dateOnSaleFrom,
+    dateOnSaleTo: input.dateOnSaleTo,
+    manageStock,
+    stockQuantity,
+    stockStatus,
+    imageUrl: input.imageUrl,
+  };
 }
 
-function calculateAvailableToSellQuantity(stockQuantity: number | null, reservedQuantity: number) {
-  if (stockQuantity === null) {
-    return null;
+function validateMoney(value: number | null | undefined, label: string) {
+  if (value === undefined || value === null) {
+    return value;
   }
 
-  return Math.max(stockQuantity - reservedQuantity, 0);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new ProductOperationError(`${label} không hợp lệ.`, 400);
+  }
+
+  return value;
 }
 
-function sumKnownQuantities(quantities: Array<number | null>) {
-  const knownQuantities = quantities.filter((quantity): quantity is number => quantity !== null);
+function toNumberOrNull(value: Prisma.Decimal | null | undefined) {
+  return value === null || value === undefined ? null : Number(value);
+}
 
-  if (!knownQuantities.length) {
-    return null;
+function validateProductType(type: string) {
+  if (!PRODUCT_TYPES.has(type)) {
+    throw new ProductOperationError('Loại sản phẩm không hợp lệ.', 400);
+  }
+}
+
+function validateVariationCount(count: number) {
+  if (count > MAX_VARIATIONS_PER_PRODUCT) {
+    throw new ProductOperationError(`Mỗi sản phẩm chỉ được tối đa ${MAX_VARIATIONS_PER_PRODUCT} biến thể.`, 400);
+  }
+}
+
+function normalizeAttributes(attributes: VariationAttributeInput[] | undefined) {
+  const normalized = (attributes ?? [])
+    .map((attribute) => ({ name: attribute.name.trim(), option: attribute.option.trim() }))
+    .filter((attribute) => attribute.name && attribute.option);
+
+  if (!normalized.length) {
+    throw new ProductOperationError('Biến thể cần ít nhất một thuộc tính (ví dụ Màu: Đỏ).', 400);
   }
 
-  return knownQuantities.reduce((total, quantity) => total + quantity, 0);
+  return normalized;
+}
+
+function mapUniqueError(error: unknown) {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    return new ProductOperationError('SKU hoặc slug đã được sử dụng.', 409);
+  }
+
+  return error;
+}
+
+/** Thêm giá đang bán (`price`) và tổng tồn kho của các biến thể vào dữ liệu trả về. */
+function toProductPayload(product: ProductWithVariations) {
+  const now = new Date();
+  const variations = product.variations.map((variation) => ({
+    ...variation,
+    price: getEffectivePrice(variation, now),
+  }));
+  const usesVariationStock = product.type === 'variable' && variations.length > 0;
+
+  return {
+    ...product,
+    price: getEffectivePrice(product, now),
+    totalStockQuantity: usesVariationStock
+      ? variations.reduce((total, variation) => total + (variation.manageStock ? (variation.stockQuantity ?? 0) : 0), 0)
+      : product.stockQuantity,
+    variations,
+  };
+}
+
+/** Chuỗi rỗng hoặc chỉ có khoảng trắng được coi là không có giá trị. undefined = giữ nguyên khi cập nhật. */
+function normalizeLabel(value: string | null | undefined) {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  return value?.trim().slice(0, 100) || null;
+}
+
+const WEIGHT_UNITS = new Set(['g', 'kg']);
+const MAX_PRODUCT_IMAGES = 10;
+const MAX_PRODUCT_TAGS = 20;
+const MAX_PRODUCT_TAG_LENGTH = 50;
+
+/** Kiểm tra khối lượng và đơn vị khối lượng (g hoặc kg). Trường không gửi lên (undefined) được giữ nguyên khi cập nhật. */
+function normalizeWeightFields(input: { weight?: number | null; weightUnit?: string }) {
+  if (input.weightUnit !== undefined && !WEIGHT_UNITS.has(input.weightUnit)) {
+    throw new ProductOperationError('Đơn vị khối lượng không hợp lệ.', 400);
+  }
+
+  if (input.weight !== undefined && input.weight !== null && (!Number.isFinite(input.weight) || input.weight < 0)) {
+    throw new ProductOperationError('Khối lượng không hợp lệ.', 400);
+  }
+
+  return { weight: input.weight, weightUnit: input.weightUnit };
+}
+
+/** Đơn vị tính, khối lượng và tags của sản phẩm. Trường không gửi lên (undefined) được giữ nguyên khi cập nhật. */
+function normalizeProductExtras(input: ProductInput) {
+  let tags: string[] | undefined;
+
+  if (input.tags !== undefined) {
+    tags = [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))];
+
+    if (tags.length > MAX_PRODUCT_TAGS || tags.some((tag) => tag.length > MAX_PRODUCT_TAG_LENGTH)) {
+      throw new ProductOperationError(`Tối đa ${MAX_PRODUCT_TAGS} tag, mỗi tag không quá ${MAX_PRODUCT_TAG_LENGTH} ký tự.`, 400);
+    }
+  }
+
+  let imageFields: { images: string[]; imageUrl: string | null } | undefined;
+
+  if (input.images !== undefined) {
+    const images = [...new Set(input.images.map((image) => image.trim()).filter(Boolean))];
+
+    if (images.length > MAX_PRODUCT_IMAGES || images.some((image) => image.length > 500)) {
+      throw new ProductOperationError(`Mỗi sản phẩm chỉ được tối đa ${MAX_PRODUCT_IMAGES} ảnh.`, 400);
+    }
+
+    imageFields = { images, imageUrl: images[0] ?? null };
+  }
+
+  return {
+    unit: normalizeLabel(input.unit),
+    ...normalizeWeightFields(input),
+    tags,
+    // Chỉ thêm khi có gửi ảnh, để không ghi đè imageUrl bằng undefined khi trộn vào dữ liệu khác.
+    ...imageFields,
+  };
+}
+
+function buildProductOrderBy(sort: ListProductsInput['sort']): Prisma.ProductOrderByWithRelationInput {
+  return { createdAt: sort === 'oldest' ? 'asc' : 'desc' };
+}
+
+function buildPagination(page: number, limit: number, total: number) {
+  return {
+    page,
+    limit,
+    total,
+    totalPages: Math.ceil(total / limit),
+  };
 }
 
 function buildProductWhere(input: ListProductsInput): Prisma.ProductWhereInput {
-  const where = buildProductBaseWhere(input);
-
-  if (input.search) {
-    where.OR = [
-      { name: { contains: input.search, mode: 'insensitive' } },
-      { sku: { contains: input.search, mode: 'insensitive' } },
-      { slug: { contains: input.search, mode: 'insensitive' } },
-      {
-        variations: {
-          some: {
-            OR: [
-              { sku: { contains: input.search, mode: 'insensitive' } },
-              { stockStatus: { contains: input.search, mode: 'insensitive' } },
-            ],
-          },
-        },
-      },
-    ];
-  }
-
-  return where;
-}
-
-function buildProductBaseWhere(input: ListProductsInput): Prisma.ProductWhereInput {
   const where: Prisma.ProductWhereInput = {};
 
   if (input.status) {
@@ -497,183 +794,64 @@ function buildProductBaseWhere(input: ListProductsInput): Prisma.ProductWhereInp
     where.stockStatus = input.stockStatus;
   }
 
+  if (input.type) {
+    where.type = input.type;
+  }
+
+  if (input.category) {
+    where.category = input.category;
+  }
+
+  if (input.brand) {
+    where.brand = input.brand;
+  }
+
+  if (input.createdFrom || input.createdTo) {
+    where.createdAt = { gte: input.createdFrom, lte: input.createdTo };
+  }
+
   return where;
 }
 
-function buildProductSearchText(
-  product: Prisma.ProductGetPayload<{
-    include: {
-      variations: true;
-    };
-  }>,
-) {
-  const chunks: string[] = [
-    product.name,
-    product.slug,
-    product.sku,
-    product.type,
-    product.status,
-    product.stockStatus,
-    String(product.wooProductId),
-  ].filter(isPresentString);
+function filterProductsBySearch(products: ProductWithVariations[], search: string) {
+  const normalizedQuery = normalizeSearchText(search);
+  const compactQuery = normalizedQuery.replace(/\s+/g, '');
+  const queryTokens = normalizedQuery.split(' ').filter(Boolean);
 
-  collectRawProductSearchChunks(product.raw, chunks);
+  return products.filter((product) => {
+    const searchText = buildProductSearchText(product);
+
+    if (compactQuery && searchText.replace(/\s+/g, '').includes(compactQuery)) {
+      return true;
+    }
+
+    return queryTokens.every((token) => searchText.includes(token));
+  });
+}
+
+function buildProductSearchText(product: ProductWithVariations) {
+  const chunks: string[] = [product.name, product.slug, product.sku, product.category, product.brand, product.barcode].filter(isPresentString);
 
   for (const variation of product.variations) {
-    chunks.push(
-      String(variation.wooVariationId),
-      ...[variation.sku, variation.status, variation.stockStatus].filter(isPresentString),
-    );
-    collectVariationAttributeSearchChunks(variation.attributes, chunks);
+    if (variation.sku) {
+      chunks.push(variation.sku);
+    }
+
+    for (const attribute of Array.isArray(variation.attributes) ? variation.attributes : []) {
+      if (attribute && typeof attribute === 'object' && !Array.isArray(attribute)) {
+        const record = attribute as Record<string, unknown>;
+        chunks.push(...[record.name, record.option].filter(isPresentString));
+      }
+    }
   }
 
   return normalizeSearchText(chunks.join(' '));
 }
 
-function collectRawProductSearchChunks(raw: Prisma.JsonValue, chunks: string[]) {
-  const record = toObjectRecord(raw);
-  const categories = toArray(record?.categories);
-  const attributes = toArray(record?.attributes);
-
-  for (const category of categories) {
-    const categoryRecord = toObjectRecord(category);
-    pushKnownStringFields(categoryRecord, chunks, ['name', 'slug']);
-  }
-
-  for (const attribute of attributes) {
-    const attributeRecord = toObjectRecord(attribute);
-    pushKnownStringFields(attributeRecord, chunks, ['name', 'slug', 'option']);
-
-    for (const option of toArray(attributeRecord?.options)) {
-      if (typeof option === 'string') {
-        chunks.push(option);
-      }
-    }
-  }
-}
-
-function collectVariationAttributeSearchChunks(attributes: Prisma.JsonValue, chunks: string[]) {
-  for (const attribute of toArray(attributes)) {
-    const attributeRecord = toObjectRecord(attribute);
-    pushKnownStringFields(attributeRecord, chunks, ['name', 'slug', 'option']);
-
-    for (const option of toArray(attributeRecord?.options)) {
-      if (typeof option === 'string') {
-        chunks.push(option);
-      }
-    }
-  }
-}
-
-function normalizeSearchText(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[đĐ]/g, 'd')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-function compactSearchText(value: string) {
-  return normalizeSearchText(value).replace(/\s+/g, '');
-}
-
-function pushKnownStringFields(record: Record<string, unknown> | null, chunks: string[], fields: string[]) {
-  if (!record) {
-    return;
-  }
-
-  for (const field of fields) {
-    const value = record[field];
-
-    if (typeof value === 'string' && value.trim()) {
-      chunks.push(value);
-    }
-  }
-}
-
-function toObjectRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
-function toArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
+function slugify(value: string) {
+  return normalizeSearchText(value).replace(/\s+/g, '-');
 }
 
 function isPresentString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
-}
-
-function buildWooProductUpdatePayload(input: UpdateProductInput, validStatuses: Set<string>): WooProductUpdatePayload {
-  const payload: WooProductUpdatePayload = {};
-
-  assignSku(payload, input.sku);
-  assignStatus(payload, input.status, validStatuses);
-  assignPrices(payload, input);
-  assignStock(payload, input);
-
-  return payload;
-}
-
-function buildWooProductVariationUpdatePayload(input: UpdateProductVariationInput): WooProductVariationUpdatePayload {
-  const payload: WooProductVariationUpdatePayload = {};
-
-  assignSku(payload, input.sku);
-  assignStatus(payload, input.status, MANAGED_VARIATION_STATUSES);
-  assignPrices(payload, input);
-  assignStock(payload, input);
-
-  return payload;
-}
-
-function assignSku(payload: WooProductUpdatePayload, sku: string | null | undefined) {
-  if (sku !== undefined) {
-    payload.sku = sku ?? '';
-  }
-}
-
-function assignStatus(payload: WooProductUpdatePayload, status: string | undefined, validStatuses: Set<string>) {
-  if (status === undefined) {
-    return;
-  }
-
-  if (!validStatuses.has(status)) {
-    throw new ProductOperationError('Trạng thái sản phẩm không hợp lệ.', 400);
-  }
-
-  payload.status = status;
-}
-
-function assignPrices(payload: WooProductUpdatePayload, input: UpdateProductInput) {
-  if (input.regularPrice !== undefined) {
-    payload.regular_price = input.regularPrice ?? '';
-  }
-
-  if (input.salePrice !== undefined) {
-    payload.sale_price = input.salePrice ?? '';
-  }
-}
-
-function assignStock(payload: WooProductUpdatePayload, input: UpdateProductInput) {
-  if (input.manageStock !== undefined) {
-    payload.manage_stock = input.manageStock;
-  }
-
-  if (input.stockQuantity !== undefined) {
-    payload.stock_quantity = input.stockQuantity;
-  }
-
-  if (input.stockStatus !== undefined) {
-    if (!STOCK_STATUSES.has(input.stockStatus)) {
-      throw new ProductOperationError('Trạng thái tồn kho không hợp lệ.', 400);
-    }
-
-    payload.stock_status = input.stockStatus;
-  }
-}
-
-function hasProductVariations(type?: string | null, variationCount = 0) {
-  return type === 'variable' || variationCount > 0;
 }

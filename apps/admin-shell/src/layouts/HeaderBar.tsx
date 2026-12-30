@@ -5,16 +5,17 @@ import UserOutlined from '@ant-design/icons/es/icons/UserOutlined';
 import type { Session } from '../features/auth/auth.types';
 
 const { Header } = Layout;
-const { Text, Title } = Typography;
+const { Title } = Typography;
 
 type HeaderBarProps = {
+  title: string;
   notificationCount: number;
   onClearNotifications: () => void;
   onLogout: () => void | Promise<void>;
   session: Session;
 };
 
-export function HeaderBar({ notificationCount, onClearNotifications, onLogout, session }: HeaderBarProps) {
+export function HeaderBar({ title, notificationCount, onClearNotifications, onLogout, session }: HeaderBarProps) {
   const userMenu: MenuProps['items'] = [
     {
       key: 'logout',
@@ -29,9 +30,8 @@ export function HeaderBar({ notificationCount, onClearNotifications, onLogout, s
       <div className="header-left">
         <div>
           <Title className="page-title" level={3}>
-            Quản lý đơn hàng
+            {title}
           </Title>
-          <Text type="secondary">Dữ liệu đơn hàng đồng bộ từ WooCommerce.</Text>
         </div>
       </div>
 

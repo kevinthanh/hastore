@@ -1,13 +1,14 @@
 import type { PrismaDb } from '../../database/prisma.js';
+import { getEffectivePrice, type PricedStockItem } from '../products/product-pricing.js';
 
-const REVENUE_STATUSES = new Set(['pending', 'on-hold', 'processing', 'completed']);
+const REVENUE_STATUSES = new Set(['pending', 'confirmed', 'shipping', 'completed']);
 
 type OverviewOrder = {
-  dateCreated: Date | null;
+  createdAt: Date;
   status: string;
   total: unknown;
   items: Array<{
-    productId: number | null;
+    productId: string | null;
     name: string;
     sku: string | null;
     quantity: number;
@@ -15,12 +16,15 @@ type OverviewOrder = {
   }>;
 };
 
-type InventoryProduct = {
+type InventoryItem = PricedStockItem & {
   manageStock: boolean;
-  price: unknown;
-  regularPrice: unknown;
   stockQuantity: number | null;
-  stockStatus: string | null;
+  stockStatus: string;
+};
+
+type InventoryProduct = InventoryItem & {
+  type: string;
+  variations: InventoryItem[];
 };
 
 export class OverviewService {
@@ -36,7 +40,7 @@ export class OverviewService {
     const [todayOrders, waitingStatusRows, recentOrders, products] = await Promise.all([
       this.prisma.order.findMany({
         where: {
-          dateCreated: {
+          createdAt: {
             gte: todayStart,
             lt: tomorrowStart,
           },
@@ -48,31 +52,31 @@ export class OverviewService {
         _count: { _all: true },
         where: {
           status: {
-            in: ['pending', 'on-hold', 'processing', 'failed', 'cancelled'],
+            in: ['pending', 'confirmed', 'shipping', 'cancelled'],
           },
         },
       }),
       this.prisma.order.findMany({
         where: {
-          dateCreated: {
+          createdAt: {
             gte: fourteenDaysAgo,
             lt: tomorrowStart,
           },
         },
         include: { items: true },
-        orderBy: { dateCreated: 'asc' },
+        orderBy: { createdAt: 'asc' },
       }),
       this.prisma.product.findMany({
-        orderBy: { dateModified: 'desc' },
+        include: { variations: true },
       }),
     ]);
 
     const todayRevenue = todayOrders
       .filter((order) => REVENUE_STATUSES.has(order.status))
       .reduce((sum, order) => sum + Number(order.total), 0);
-    const todayReturnOrders = todayOrders.filter((order) => order.status === 'refunded').length;
+    const todayReturnOrders = todayOrders.filter((order) => order.status === 'returned').length;
     const todayCancelledOrders = todayOrders.filter((order) => order.status === 'cancelled').length;
-    const topProducts = buildTopProducts(recentOrders.filter((order) => order.dateCreated && order.dateCreated >= sevenDaysAgo));
+    const topProducts = buildTopProducts(recentOrders.filter((order) => order.createdAt >= sevenDaysAgo));
 
     return {
       generatedAt: now.toISOString(),
@@ -94,10 +98,9 @@ function buildWaitingOrders(rows: Array<{ status: string; _count: { _all: number
   const counts = new Map(rows.map((row) => [row.status, row._count._all]));
 
   return [
-    { key: 'pending', label: 'Chờ thanh toán', count: counts.get('pending') ?? 0 },
-    { key: 'on-hold', label: 'Tạm giữ', count: counts.get('on-hold') ?? 0 },
-    { key: 'processing', label: 'Đang xử lý', count: counts.get('processing') ?? 0 },
-    { key: 'failed', label: 'Thanh toán lỗi', count: counts.get('failed') ?? 0 },
+    { key: 'pending', label: 'Chờ xác nhận', count: counts.get('pending') ?? 0 },
+    { key: 'confirmed', label: 'Đã xác nhận', count: counts.get('confirmed') ?? 0 },
+    { key: 'shipping', label: 'Đang giao', count: counts.get('shipping') ?? 0 },
     { key: 'cancelled', label: 'Đã hủy', count: counts.get('cancelled') ?? 0 },
   ];
 }
@@ -116,7 +119,7 @@ function buildRevenueSeries(orders: OverviewOrder[], startDate: Date, days: numb
   }
 
   for (const order of orders) {
-    const dateKey = toDateKey(order.dateCreated);
+    const dateKey = toDateKey(order.createdAt);
     const row = rows.get(dateKey);
 
     if (!row) {
@@ -173,9 +176,12 @@ function buildInventorySummary(products: InventoryProduct[]) {
   let inventoryValue = 0;
   let lowStockCount = 0;
 
-  for (const product of products) {
+  // Sản phẩm có biến thể tính tồn kho theo từng biến thể.
+  const items = products.flatMap((product) => (product.type === 'variable' && product.variations.length ? product.variations : [product]));
+
+  for (const product of items) {
     const quantity = product.stockQuantity ?? 0;
-    const price = Number(product.price ?? product.regularPrice ?? 0);
+    const price = Number(getEffectivePrice(product) ?? 0);
 
     if (product.manageStock) {
       totalStockQuantity += quantity;
@@ -208,8 +214,11 @@ function addDays(date: Date, days: number) {
   return nextDate;
 }
 
-function toDateKey(value: Date | null) {
-  return (value ?? new Date()).toISOString().slice(0, 10);
+// Theo giờ địa phương của máy chạy API, khớp với startOfDay (dùng setHours).
+function toDateKey(value: Date) {
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${value.getFullYear()}-${month}-${day}`;
 }
 
 function roundMoney(value: number) {

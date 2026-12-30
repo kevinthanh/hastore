@@ -1,8 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaDb } from '../../database/prisma.js';
-import { WooCommerceClient } from '../woocommerce/woocommerce.client.js';
-import type { WooProductUpdatePayload } from '../woocommerce/woocommerce.types.js';
-import { upsertWooProduct, upsertWooProductVariation } from '../products/products.repository.js';
+import { formatVariationName, getEffectivePrice, moneyToNumber, moneyToString as moneyToPayload } from '../products/product-pricing.js';
 
 const CAMPAIGN_STATUSES = {
   draft: 'draft',
@@ -27,11 +25,11 @@ const TARGET_TYPES = {
 
 const OPEN_CAMPAIGN_STATUSES = [CAMPAIGN_STATUSES.scheduled, CAMPAIGN_STATUSES.active];
 const MAX_ITEMS_PER_CAMPAIGN = 100;
-const FLASH_SALE_QUOTA_ORDER_STATUSES = ['pending', 'processing', 'on-hold', 'completed'];
+const FLASH_SALE_QUOTA_ORDER_STATUSES = ['pending', 'confirmed', 'shipping', 'completed'];
 
 type FlashSaleItemInput = {
-  wooProductId: number;
-  wooVariationId?: number | null;
+  productId: string;
+  variationId?: string | null;
   flashSalePrice: string;
   campaignStockQuantity?: number | null;
   purchaseLimit?: number | null;
@@ -60,12 +58,6 @@ type CampaignWithItems = Prisma.FlashSaleCampaignGetPayload<{
 
 type FlashSaleItem = CampaignWithItems['items'][number];
 
-type ProductWithVariations = Prisma.ProductGetPayload<{
-  include: {
-    variations: true;
-  };
-}>;
-
 type PreparedFlashSaleItem = Prisma.FlashSaleItemCreateWithoutCampaignInput;
 
 export class FlashSaleOperationError extends Error {
@@ -80,7 +72,6 @@ export class FlashSaleOperationError extends Error {
 export class FlashSalesService {
   constructor(
     private readonly prisma: PrismaDb,
-    private readonly wooCommerce: WooCommerceClient,
   ) {}
 
   async listCampaigns(input: ListFlashSaleCampaignsInput) {
@@ -167,8 +158,8 @@ export class FlashSalesService {
             id: item.id,
             targetType: item.targetType,
             targetKey: item.targetKey,
-            wooProductId: item.wooProductId,
-            wooVariationId: item.wooVariationId,
+            productId: item.productId,
+            variationId: item.variationId,
             productName: item.productName,
             variationName: item.variationName,
             sku: item.sku,
@@ -283,7 +274,7 @@ export class FlashSalesService {
     const campaign = await this.requireCampaign(id);
 
     if (campaign.status === CAMPAIGN_STATUSES.draft) {
-      throw new FlashSaleOperationError('Hãy publish chiến dịch trước khi đồng bộ WooCommerce.', 409);
+      throw new FlashSaleOperationError('Hãy publish chiến dịch trước khi áp dụng giá.', 409);
     }
 
     if (campaign.status === CAMPAIGN_STATUSES.canceled || campaign.status === CAMPAIGN_STATUSES.ended) {
@@ -341,17 +332,17 @@ export class FlashSalesService {
     const soldQuantityByItemId = new Map<string, number>();
 
     for (const campaign of campaigns) {
-      const wooProductIds = [...new Set(campaign.items.map((item) => item.wooProductId))];
-      if (!wooProductIds.length) {
+      const productIds = [...new Set(campaign.items.map((item) => item.productId))];
+      if (!productIds.length) {
         continue;
       }
 
       const orderItems = await this.prisma.orderItem.findMany({
         where: {
-          productId: { in: wooProductIds },
+          productId: { in: productIds },
           order: {
             status: { in: FLASH_SALE_QUOTA_ORDER_STATUSES },
-            dateCreated: {
+            createdAt: {
               gte: campaign.startsAt,
               lt: campaign.endsAt,
             },
@@ -366,11 +357,11 @@ export class FlashSalesService {
 
       for (const campaignItem of campaign.items) {
         const soldQuantity = orderItems.reduce((total, orderItem) => {
-          if (campaignItem.wooVariationId) {
-            return orderItem.variationId === campaignItem.wooVariationId ? total + orderItem.quantity : total;
+          if (campaignItem.variationId) {
+            return orderItem.variationId === campaignItem.variationId ? total + orderItem.quantity : total;
           }
 
-          const isMatchingProduct = orderItem.productId === campaignItem.wooProductId && (!orderItem.variationId || orderItem.variationId === 0);
+          const isMatchingProduct = orderItem.productId === campaignItem.productId && !orderItem.variationId;
           return isMatchingProduct ? total + orderItem.quantity : total;
         }, 0);
 
@@ -422,8 +413,8 @@ export class FlashSalesService {
   }
 
   private async prepareItem(item: FlashSaleItemInput): Promise<PreparedFlashSaleItem> {
-    if (!Number.isInteger(item.wooProductId) || item.wooProductId <= 0) {
-      throw new FlashSaleOperationError('WooCommerce product id không hợp lệ.', 400);
+    if (!item.productId) {
+      throw new FlashSaleOperationError('Mã sản phẩm không hợp lệ.', 400);
     }
 
     const flashSalePrice = normalizeMoneyInput(item.flashSalePrice);
@@ -432,34 +423,32 @@ export class FlashSalesService {
     }
 
     const product = await this.prisma.product.findUnique({
-      where: { wooProductId: item.wooProductId },
+      where: { id: item.productId },
       include: {
-        variations: {
-          orderBy: [{ sku: 'asc' }, { wooVariationId: 'asc' }],
-        },
+        variations: true,
       },
     });
 
     if (!product) {
-      throw new FlashSaleOperationError('Sản phẩm chưa có trong DB. Hãy đồng bộ sản phẩm từ WooCommerce trước.', 404);
+      throw new FlashSaleOperationError('Không tìm thấy sản phẩm trong hệ thống.', 404);
     }
 
-    const wooVariationId = normalizeOptionalPositiveInt(item.wooVariationId);
-    const variation = (wooVariationId ? product.variations.find((candidate) => candidate.wooVariationId === wooVariationId) : null) ?? null;
+    const variationId = item.variationId || null;
+    const variation = (variationId ? product.variations.find((candidate) => candidate.id === variationId) : null) ?? null;
 
-    if (wooVariationId && !variation) {
-      throw new FlashSaleOperationError('Biến thể chưa có trong DB. Hãy đồng bộ biến thể sản phẩm trước.', 404);
+    if (variationId && !variation) {
+      throw new FlashSaleOperationError('Không tìm thấy biến thể của sản phẩm.', 404);
     }
 
     if (!variation && product.type === 'variable') {
       throw new FlashSaleOperationError('Sản phẩm biến thể cần chọn từng biến thể để chạy Flash Sale.', 400);
     }
 
-    const targetKey = buildTargetKey(product.wooProductId, variation?.wooVariationId ?? null);
+    const targetKey = buildTargetKey(product.id, variation?.id ?? null);
     await this.ensureNoOpenCampaignConflict(targetKey);
 
     const source = variation ?? product;
-    const comparePrice = moneyToNumber(source.price ?? source.regularPrice);
+    const comparePrice = moneyToNumber(getEffectivePrice(source));
 
     if (comparePrice !== null && Number(flashSalePrice) >= comparePrice) {
       throw new FlashSaleOperationError('Giá Flash Sale phải nhỏ hơn giá hiện tại đang bán của sản phẩm.', 400);
@@ -486,20 +475,19 @@ export class FlashSalesService {
     return {
       targetType: variation ? TARGET_TYPES.variation : TARGET_TYPES.product,
       targetKey,
-      wooProductId: product.wooProductId,
-      wooVariationId: variation?.wooVariationId ?? null,
+      product: { connect: { id: product.id } },
+      variation: variation ? { connect: { id: variation.id } } : undefined,
       productName: product.name,
       variationName: variation ? formatVariationName(variation.attributes) : null,
       sku: source.sku,
       imageUrl: variation?.imageUrl ?? product.imageUrl,
-      regularPrice: source.price ?? source.regularPrice,
+      regularPrice: getEffectivePrice(source),
       originalSalePrice: source.salePrice,
       originalDateOnSaleFrom: source.dateOnSaleFrom,
       originalDateOnSaleTo: source.dateOnSaleTo,
       flashSalePrice,
       campaignStockQuantity,
       purchaseLimit,
-      rawSnapshot: buildRawSnapshot(product, variation) as Prisma.InputJsonValue,
     };
   }
 
@@ -536,29 +524,17 @@ export class FlashSalesService {
     const failedCount = results.filter((result) => !result).length;
 
     if (failedCount > 0) {
-      throw new FlashSaleOperationError(`${failedCount} sản phẩm không đồng bộ được sang WooCommerce.`, 502);
+      throw new FlashSaleOperationError(`${failedCount} sản phẩm không áp dụng được giá Flash Sale.`, 502);
     }
   }
 
   private async applyItemSchedule(campaign: CampaignWithItems, item: FlashSaleItem) {
     try {
-      const payload: WooProductUpdatePayload = {
-        sale_price: moneyToPayload(item.flashSalePrice) ?? '',
-        date_on_sale_from_gmt: toWooGmtDate(campaign.startsAt),
-        date_on_sale_to_gmt: toWooGmtDate(campaign.endsAt),
-      };
-
-      if (item.wooVariationId) {
-        const updatedVariation = await this.wooCommerce.updateProductVariation(item.wooProductId, item.wooVariationId, payload);
-        const product = await this.prisma.product.findUnique({ where: { wooProductId: item.wooProductId }, select: { id: true } });
-
-        if (product) {
-          await upsertWooProductVariation(this.prisma, product.id, item.wooProductId, updatedVariation);
-        }
-      } else {
-        const updatedProduct = await this.wooCommerce.updateProduct(item.wooProductId, payload);
-        await upsertWooProduct(this.prisma, updatedProduct);
-      }
+      await this.writeItemSalePrice(item, {
+        salePrice: item.flashSalePrice,
+        dateOnSaleFrom: campaign.startsAt,
+        dateOnSaleTo: campaign.endsAt,
+      });
 
       await this.prisma.flashSaleItem.update({
         where: { id: item.id },
@@ -602,29 +578,17 @@ export class FlashSalesService {
     const failedCount = results.filter((result) => !result).length;
 
     if (failedCount > 0) {
-      throw new FlashSaleOperationError(`${failedCount} sản phẩm không rollback được trên WooCommerce.`, 502);
+      throw new FlashSaleOperationError(`${failedCount} sản phẩm không khôi phục được giá cũ.`, 502);
     }
   }
 
   private async rollbackItemSchedule(item: FlashSaleItem) {
     try {
-      const payload: WooProductUpdatePayload = {
-        sale_price: moneyToPayload(item.originalSalePrice) ?? '',
-        date_on_sale_from_gmt: item.originalDateOnSaleFrom ? toWooGmtDate(item.originalDateOnSaleFrom) : null,
-        date_on_sale_to_gmt: item.originalDateOnSaleTo ? toWooGmtDate(item.originalDateOnSaleTo) : null,
-      };
-
-      if (item.wooVariationId) {
-        const updatedVariation = await this.wooCommerce.updateProductVariation(item.wooProductId, item.wooVariationId, payload);
-        const product = await this.prisma.product.findUnique({ where: { wooProductId: item.wooProductId }, select: { id: true } });
-
-        if (product) {
-          await upsertWooProductVariation(this.prisma, product.id, item.wooProductId, updatedVariation);
-        }
-      } else {
-        const updatedProduct = await this.wooCommerce.updateProduct(item.wooProductId, payload);
-        await upsertWooProduct(this.prisma, updatedProduct);
-      }
+      await this.writeItemSalePrice(item, {
+        salePrice: item.originalSalePrice,
+        dateOnSaleFrom: item.originalDateOnSaleFrom,
+        dateOnSaleTo: item.originalDateOnSaleTo,
+      });
 
       await this.prisma.flashSaleItem.update({
         where: { id: item.id },
@@ -648,6 +612,17 @@ export class FlashSalesService {
       });
 
       return false;
+    }
+  }
+  /** Ghi giá khuyến mãi và khung thời gian lên sản phẩm hoặc biến thể của item. */
+  private async writeItemSalePrice(
+    item: FlashSaleItem,
+    data: { salePrice: Prisma.Decimal | null; dateOnSaleFrom: Date | null; dateOnSaleTo: Date | null },
+  ) {
+    if (item.variationId) {
+      await this.prisma.productVariation.update({ where: { id: item.variationId }, data });
+    } else {
+      await this.prisma.product.update({ where: { id: item.productId }, data });
     }
   }
 }
@@ -675,51 +650,8 @@ function hasOptionalValue(value: unknown) {
   return value !== null && value !== undefined && value !== '';
 }
 
-function moneyToPayload(value: Prisma.Decimal | string | number | null | undefined) {
-  if (value === null || value === undefined || value === '') {
-    return null;
-  }
-
-  const numericValue = Number(value.toString());
-  return Number.isFinite(numericValue) ? numericValue.toFixed(0) : null;
-}
-
-function moneyToNumber(value: Prisma.Decimal | string | number | null | undefined) {
-  const payload = moneyToPayload(value);
-  return payload === null ? null : Number(payload);
-}
-
-function toWooGmtDate(value: Date) {
-  return value.toISOString().replace(/\.\d{3}Z$/, '');
-}
-
-function buildTargetKey(wooProductId: number, wooVariationId: number | null) {
-  return wooVariationId ? `variation:${wooProductId}:${wooVariationId}` : `product:${wooProductId}`;
-}
-
-function formatVariationName(attributes: Prisma.JsonValue) {
-  const items = Array.isArray(attributes) ? attributes : [];
-  const labels = items
-    .map((attribute) => {
-      if (!attribute || typeof attribute !== 'object' || Array.isArray(attribute)) {
-        return null;
-      }
-
-      const record = attribute as Record<string, unknown>;
-      const label = typeof record.name === 'string' && record.name.trim() ? record.name.trim() : 'Phân loại';
-      const option = typeof record.option === 'string' && record.option.trim() ? record.option.trim() : null;
-      return option ? `${label}: ${option}` : label;
-    })
-    .filter((value): value is string => Boolean(value));
-
-  return labels.length ? labels.join(' / ') : 'Biến thể';
-}
-
-function buildRawSnapshot(product: ProductWithVariations, variation: ProductWithVariations['variations'][number] | null) {
-  return {
-    product: product.raw,
-    variation: variation?.raw ?? null,
-  };
+function buildTargetKey(productId: string, variationId: string | null) {
+  return variationId ? `variation:${productId}:${variationId}` : `product:${productId}`;
 }
 
 function isValidDate(value: Date) {
@@ -727,5 +659,5 @@ function isValidDate(value: Date) {
 }
 
 function readErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Unknown WooCommerce sync error';
+  return error instanceof Error ? error.message : 'Unknown Flash Sale error';
 }
