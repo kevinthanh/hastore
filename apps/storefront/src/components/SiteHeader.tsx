@@ -2,13 +2,14 @@ import { FileSearchOutlined, GiftOutlined, PhoneOutlined, ShoppingCartOutlined, 
 import Link from 'next/link';
 import { site } from '@/config/site';
 import { CartBadge } from './CartBadge';
+import { HeaderSwitch } from './HeaderSwitch';
 import { Logo } from './Logo';
 import { SearchBox } from './SearchBox';
 import styles from './SiteHeader.module.css';
 
-export function SiteHeader() {
+export function SiteHeader({ customerName }: { customerName?: string }) {
   return (
-    <>
+    <HeaderSwitch>
       <div className={styles.topBar}>
         <div className={`container ${styles.topBarInner}`}>
           {site.hotline ? (
@@ -22,9 +23,18 @@ export function SiteHeader() {
             <Link href="/tra-cuu-don-hang">
               <FileSearchOutlined /> Tra cứu đơn hàng
             </Link>
-            <Link href="/dang-nhap">
-              <UserOutlined /> Đăng nhập
-            </Link>
+            {customerName ? (
+              <Link href="/tai-khoan">
+                <UserOutlined /> {customerName}
+              </Link>
+            ) : (
+              <>
+                <Link href="/dang-ky">Đăng ký</Link>
+                <Link href="/dang-nhap">
+                  <UserOutlined /> Đăng nhập
+                </Link>
+              </>
+            )}
           </nav>
         </div>
       </div>
@@ -48,6 +58,6 @@ export function SiteHeader() {
           </nav>
         </div>
       </header>
-    </>
+    </HeaderSwitch>
   );
 }

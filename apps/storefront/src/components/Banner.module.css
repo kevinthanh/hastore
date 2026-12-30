@@ -18,6 +18,10 @@
   aspect-ratio: 5 / 8;
 }
 
+.auth {
+  aspect-ratio: 16 / 15;
+}
+
 .floating {
   position: fixed;
   right: 16px;

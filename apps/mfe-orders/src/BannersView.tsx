@@ -50,6 +50,7 @@ const POSITIONS = [
   { value: 'home_sidebar', label: 'Trang chủ: cột trái dưới danh mục', size: '400 x 640' },
   { value: 'home_middle', label: 'Trang chủ: slider giữa trang', size: '980 x 320' },
   { value: 'floating', label: 'Trang chủ: ô nổi góc phải', size: '200 x 220' },
+  { value: 'auth_side', label: 'Đăng nhập, đăng ký: ảnh bên trái', size: '640 x 600' },
 ];
 
 const INPUT_TIME_FORMAT = 'YYYY-MM-DDTHH:mm';

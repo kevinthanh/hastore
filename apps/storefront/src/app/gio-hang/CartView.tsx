@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { DeleteOutlined } from '@/components/icons';
 import { clearCart, isSameItem, MAX_QUANTITY, removeFromCart, setQuantity, useCart, type CartItem } from '@/lib/cart';
+import type { Customer } from '@/lib/customer';
 import { formatPrice } from '@/lib/format';
 import { formatShippingFee, paymentLabels } from '@/lib/orderLabels';
 import { productPath } from '@/lib/paths';
@@ -25,7 +26,7 @@ type Quote = { items: QuoteLine[]; subtotal: number; shippingFee: number | null;
 
 type CheckoutForm = { customerName: string; phone: string; address: string; note?: string; paymentMethod: string };
 
-export function CartView() {
+export function CartView({ customer }: { customer?: Customer }) {
   const cart = useCart();
   const cartKey = JSON.stringify(cart);
   const [quoteState, setQuoteState] = useState<{ key: string; quote?: Quote; error?: string }>({ key: '' });
@@ -174,7 +175,7 @@ export function CartView() {
         <Form<CheckoutForm>
           layout="vertical"
           requiredMark={false}
-          initialValues={{ paymentMethod: 'cod' }}
+          initialValues={{ paymentMethod: 'cod', customerName: customer?.name, phone: customer?.phone }}
           onFinish={handleSubmit}
         >
           <Form.Item

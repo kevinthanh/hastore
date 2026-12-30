@@ -72,7 +72,7 @@ async function getJson<T>(path: string): Promise<T | null> {
 
 export type Banner = {
   id: string;
-  position: 'home_top' | 'home_sidebar' | 'home_middle' | 'floating';
+  position: 'home_top' | 'home_sidebar' | 'home_middle' | 'floating' | 'auth_side';
   title: string;
   imageUrl: string;
   linkUrl: string | null;

@@ -51,7 +51,7 @@ export function MobileNav({ categories }: { categories: Category[] }) {
             <ShoppingCartOutlined className={styles.icon} />
           </CartBadge>,
         )}
-        {renderLink('/dang-nhap', 'Tài khoản', <UserOutlined />)}
+        {renderLink('/tai-khoan', 'Tài khoản', <UserOutlined />)}
       </nav>
       <Drawer
         open={categoriesOpen}

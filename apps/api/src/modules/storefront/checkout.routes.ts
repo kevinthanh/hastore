@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { broadcaster } from '../../realtime/broadcaster.js';
 import { InMemoryRateLimiter } from '../auth/rate-limit.js';
+import { readCustomerId } from '../customers/customer-session.js';
 import { OrderOperationError } from '../orders/orders.service.js';
 import { CheckoutService, normalizeVietnamPhone, type CartLineInput } from './checkout.service.js';
 
@@ -44,7 +45,8 @@ export async function registerCheckoutRoutes(app: FastifyInstance): Promise<void
           return reply.code(429).send({ message: 'Bạn đặt hàng quá nhiều lần. Hãy thử lại sau ít phút.' });
         }
 
-        pending = placeOrder(body);
+        // Tài khoản lấy từ cookie, không tin mã khách gửi trong nội dung yêu cầu.
+        pending = readCustomerId(app.config, request).then((customerId) => placeOrder(body, customerId));
 
         if (requestId) {
           recentOrders.set(requestId, pending);
@@ -72,8 +74,9 @@ export async function registerCheckoutRoutes(app: FastifyInstance): Promise<void
     return order ?? reply.code(404).send({ message: 'Không tìm thấy đơn hàng khớp mã đơn và số điện thoại.' });
   });
 
-  async function placeOrder(body: Record<string, unknown>): Promise<OrderResult> {
+  async function placeOrder(body: Record<string, unknown>, customerId: string | null): Promise<OrderResult> {
     const order = await service.createOrder({
+      customerId,
       items: readItems(body.items),
       customerName: readString(body.customerName),
       phone: readString(body.phone),

@@ -36,7 +36,11 @@ model Order {
   histories          OrderHistory[]
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
+  // Chỉ có khi khách đăng nhập lúc đặt trên web.
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
+  @@index([customerId])
   @@index([status, createdAt])
   @@index([customerPhone])
   @@index([customerEmail])
@@ -176,6 +180,17 @@ model Banner {
   updatedAt DateTime  @updatedAt
 
   @@index([position, sortOrder])
+}
+
+/// Khách mua trên web. Tách hẳn khỏi User (tài khoản quản trị).
+model Customer {
+  id           String   @id @default(cuid())
+  phone        String   @unique
+  name         String
+  passwordHash String
+  orders       Order[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 model ProductVariation {

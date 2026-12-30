@@ -3,7 +3,7 @@ import { authenticateRequest } from '../auth/auth.middleware.js';
 import { UPLOAD_URL_PREFIX } from '../uploads/uploads.routes.js';
 
 /** Các vị trí web bán hàng biết cách hiển thị. */
-const BANNER_POSITIONS = ['home_top', 'home_sidebar', 'home_middle', 'floating'] as const;
+const BANNER_POSITIONS = ['home_top', 'home_sidebar', 'home_middle', 'floating', 'auth_side'] as const;
 type BannerPosition = (typeof BANNER_POSITIONS)[number];
 
 export async function registerBannerRoutes(app: FastifyInstance): Promise<void> {

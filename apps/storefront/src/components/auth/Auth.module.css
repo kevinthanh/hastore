@@ -1,0 +1,86 @@
+/* Nền hồng tràn hết chiều ngang dù nằm trong khung giữa trang. */
+.shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  align-items: center;
+  gap: 48px;
+  min-height: 600px;
+  margin: -16px 0 -32px;
+  padding: 32px 0;
+  background: var(--pink);
+  box-shadow: 0 0 0 100vmax var(--pink);
+  clip-path: inset(0 -100vmax);
+}
+
+.promo {
+  min-width: 0;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.brand strong {
+  font-size: 72px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.brand span {
+  max-width: 420px;
+  font-size: 18px;
+}
+
+.panel {
+  padding: 28px 30px;
+}
+
+.title {
+  margin: 0 0 24px;
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.error {
+  margin-bottom: 16px;
+}
+
+.remember {
+  margin: 8px 0 0;
+}
+
+.phone {
+  margin: 0 0 16px;
+}
+
+.switch {
+  margin: 20px 0 0;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.switch a {
+  color: var(--pink);
+  font-weight: 500;
+}
+
+@media (max-width: 767px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    margin: -12px 0 -24px;
+    padding: 24px 0;
+  }
+
+  .promo {
+    display: none;
+  }
+
+  .panel {
+    padding: 20px 16px;
+  }
+}

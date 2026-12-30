@@ -19,6 +19,7 @@ export type CheckoutInput = {
   paymentMethod: string;
   /** Tổng tiền khách đã thấy. Giá đổi giữa chừng thì từ chối để khách xem lại. */
   expectedTotal: number;
+  customerId: string | null;
 };
 
 /** Đưa số điện thoại Việt Nam về dạng 0xxxxxxxxx. Trả về null nếu không hợp lệ. */
@@ -141,7 +142,7 @@ export class CheckoutService {
       throw new OrderOperationError('Giá trong giỏ hàng vừa thay đổi, bạn hãy kiểm tra lại.', 409);
     }
 
-    return this.orders.createOrder(
+    const order = await this.orders.createOrder(
       {
         // Không truyền unitPrice: dịch vụ đơn hàng tự lấy giá hiện hành và trừ kho.
         items: quote.items.map((line) => ({
@@ -160,6 +161,12 @@ export class CheckoutService {
       },
       { userName: WEB_ACTOR_NAME },
     );
+
+    if (input.customerId) {
+      await this.prisma.order.updateMany({ where: { id: order.id }, data: { customerId: input.customerId } });
+    }
+
+    return order;
   }
 
   /** Cần đúng cả mã đơn và số điện thoại, vì mã đơn tăng dần nên đoán được. */
