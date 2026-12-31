@@ -2,7 +2,7 @@ import type { PrismaDb } from '../../database/prisma.js';
 import { FlashSalesService } from '../flash-sales/flash-sales.service.js';
 import { OrderOperationError, OrdersService } from '../orders/orders.service.js';
 import { formatVariationName, getEffectivePrice, moneyToNumber } from '../products/product-pricing.js';
-import { readShippingFee } from '../settings/shipping-fee.js';
+import { readShippingSettings } from '../settings/shipping-fee.js';
 import { VouchersService } from '../vouchers/vouchers.service.js';
 
 const MAX_CART_LINES = 30;
@@ -106,7 +106,9 @@ export class CheckoutService {
 
     const applied = voucherCode ? await this.vouchers.apply(voucherCode, subtotal, phone) : null;
     const discount = applied?.discount ?? 0;
-    const shippingFee = await readShippingFee(this.prisma, this.defaultShippingFee);
+    const shipping = await readShippingSettings(this.prisma, this.defaultShippingFee);
+    // Xét theo tiền hàng trước khi trừ voucher.
+    const shippingFee = shipping.freeFrom !== null && subtotal >= shipping.freeFrom ? 0 : shipping.fee;
 
     return {
       items: lines,

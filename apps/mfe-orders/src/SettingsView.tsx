@@ -5,7 +5,7 @@ import { useApiQuery } from './api/useApiQuery';
 
 const { Title } = Typography;
 
-type ShippingForm = { fee: number | null };
+type ShippingForm = { fee: number | null; freeFrom: number | null };
 
 type SettingsViewProps = {
   accessToken?: string;
@@ -22,7 +22,7 @@ export function SettingsView({ accessToken, onAuthExpired }: SettingsViewProps) 
   const [saving, setSaving] = useState(false);
   const [messageApi, messageHolder] = message.useMessage();
 
-  async function handleSave({ fee }: ShippingForm) {
+  async function handleSave({ fee, freeFrom }: ShippingForm) {
     if (!accessToken) return;
     setSaving(true);
 
@@ -31,7 +31,7 @@ export function SettingsView({ accessToken, onAuthExpired }: SettingsViewProps) 
         accessToken,
         onAuthExpired,
         method: 'PUT',
-        body: { fee: fee ?? null },
+        body: { fee: fee ?? null, freeFrom: freeFrom ?? null },
         fallbackError: 'Không lưu được phí giao hàng',
       });
       void messageApi.success('Đã lưu phí giao hàng');
@@ -59,6 +59,13 @@ export function SettingsView({ accessToken, onAuthExpired }: SettingsViewProps) 
               name="fee"
             >
               <InputNumber max={10_000_000} min={0} precision={0} step={1000} style={{ width: 220 }} />
+            </Form.Item>
+            <Form.Item
+              extra="Đơn có tiền hàng từ mức này được miễn phí giao, tính trước khi trừ voucher. Để trống nếu không áp dụng."
+              label="Miễn phí giao cho đơn từ (đ)"
+              name="freeFrom"
+            >
+              <InputNumber min={1} precision={0} step={10_000} style={{ width: 220 }} />
             </Form.Item>
             <Button htmlType="submit" loading={saving} type="primary">
               Lưu
